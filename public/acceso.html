@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#2B2B2B">
+  <title>Acceso restringido</title>
+  <!-- Página neutra para dispositivos no autorizados: no muestra el nombre ni el logo del sistema. -->
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px; background: #F2F0EC; color: #222;
+           font: 17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { width: min(440px, 100%); background: #fff; border: 1px solid #DDD8CF; border-radius: 10px; padding: 28px; }
+    h1 { margin: 0 0 6px; font-size: 24px; }
+    p { margin: 0 0 14px; color: #555; }
+    .candado { width: 44px; height: 44px; margin-bottom: 12px; fill: none; stroke: #444; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    button { width: 100%; min-height: 52px; border: 0; border-radius: 6px; background: #2B2B2B; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: .6; }
+    .enlace { background: none; color: #444; text-decoration: underline; min-height: 40px; font-weight: 400; margin-top: 8px; }
+    .codigo { margin: 6px 0 14px; padding: 16px; border-radius: 8px; background: #F2F0EC; text-align: center; font-size: 40px; font-weight: 700;
+              letter-spacing: .14em; font-variant-numeric: tabular-nums; }
+    input { width: 100%; min-height: 52px; margin-bottom: 12px; padding: 0 12px; border: 2px solid #CFC9BE; border-radius: 6px; font: inherit;
+            font-size: 22px; letter-spacing: .12em; text-align: center; text-transform: uppercase; }
+    .error { color: #A33; font-weight: 500; min-height: 1.5em; margin: 0 0 8px; }
+    .espera { display: flex; align-items: center; gap: 10px; color: #666; font-size: 15px; }
+    .punto { width: 10px; height: 10px; border-radius: 50%; background: #999; animation: latir 1.4s ease-in-out infinite; }
+    @keyframes latir { 50% { opacity: .25; } }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <svg class="candado" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    <h1>Acceso restringido</h1>
+
+    <section id="inicio">
+      <p>Este dispositivo no está autorizado para usar este sistema.</p>
+      <button id="pedir" type="button">Solicitar acceso</button>
+    </section>
+
+    <section id="esperando" hidden>
+      <p>Muestra este código al administrador para que autorice este dispositivo:</p>
+      <div class="codigo" id="codigo">— — —</div>
+      <div class="espera"><span class="punto"></span>Esta pantalla se abrirá sola cuando te autoricen.</div>
+    </section>
+
+    <section id="instalar" hidden>
+      <p>Escribe el código de instalación. Aparece en los registros del servidor.</p>
+      <form id="form-instalar" autocomplete="off">
+        <input id="codigo-admin" maxlength="11" placeholder="XXXXX-XXXXX" autocapitalize="characters" spellcheck="false" required>
+        <p class="error" id="error" role="alert"></p>
+        <button type="submit">Autorizar este dispositivo</button>
+      </form>
+    </section>
+
+    <button class="enlace" id="ver-instalar" type="button" hidden>Tengo un código de instalación</button>
+  </main>
+  <script src="acceso.js"></script>
+</body>
+</html>

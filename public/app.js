@@ -152,6 +152,7 @@ async function api(metodo, url, cuerpo) {
     throw new Error('Sin conexión con el servidor');
   }
   const d = await r.json().catch(() => ({}));
+  if (r.status === 403 && d.dispositivo === false) { location.reload(); throw new Error(d.error); }
   if (r.status === 401 && S.sesion && !url.startsWith('/api/entrar') && !url.startsWith('/api/mi-clave')) {
     terminarSesion(d.error || 'Tu sesión terminó. Vuelve a entrar.');
     throw new Error(d.error || 'Sesión terminada');
@@ -188,6 +189,7 @@ async function refrescar() {
         ingresos: v === 'panel' ? api('GET', '/api/ingresos') : null,
         trabajadores: v === 'personal' ? api('GET', '/api/trabajadores') : null,
         seguridad: v === 'seguridad' ? api('GET', '/api/seguridad') : null,
+        disp: v === 'seguridad' ? api('GET', '/api/dispositivos') : null,
       };
       const claves = Object.keys(t);
       const res = await Promise.all(claves.map((k) => t[k]));
@@ -622,6 +624,27 @@ function fechaRespaldo(iso) {
   const [a, m, d] = iso.split('-').map(Number);
   return new Date(a, m - 1, d).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
 }
+function vistaDispositivos() {
+  const d = S.disp;
+  const fecha = (ms) => ms ? new Date(ms).toLocaleString('es-CL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+  return `<section class="panel placa">
+    <h3>Dispositivos autorizados</h3>
+    <p class="subtitulo" style="margin-top:0">Solo estos dispositivos pueden abrir el sistema. Uno nuevo muestra un código de 6 letras: escríbelo aquí para aprobarlo.${d.pendientes ? ` <b>${d.pendientes} esperando aprobación.</b>` : ''}</p>
+    <form id="form-dispositivo" class="form-dispositivo" autocomplete="off">
+      <label class="campo">Código que muestra el dispositivo<input name="codigo" class="entrada-codigo" maxlength="7" placeholder="ABC-123" required autocapitalize="characters" spellcheck="false"></label>
+      <label class="campo">Nombre<input name="nombre" maxlength="60" placeholder="Ej.: Tablet cocina" required></label>
+      <button class="btn btn-principal" type="submit">Aprobar</button>
+    </form>
+    <ul class="lista-dispositivos">
+      ${d.lista.map((x) => `<li>
+        <div><b>${esc(x.nombre)}</b>${x.actual ? ' <span class="etq etq-aviso">Este dispositivo</span>' : ''}
+          <small>${esc(x.equipo)} · aprobado ${fecha(x.aprobado_en)} · último uso ${fecha(x.ultimo_uso)}</small></div>
+        ${x.actual ? '' : `<button class="btn btn-peligro" data-accion="quitar-dispositivo" data-id="${x.id}" data-nombre="${esc(x.nombre)}">Quitar</button>`}
+      </li>`).join('')}
+    </ul>
+  </section>`;
+}
+
 function vistaSeguridad() {
   const g = S.seguridad;
   const activas = g ? g.sesiones.reduce((n, x) => n + x.n, 0) : 0;
@@ -650,9 +673,11 @@ function vistaSeguridad() {
     <div class="rejilla-2">
       <section class="panel placa">
         <h3>Conectar tablets y celulares</h3>
-        <p class="subtitulo" style="margin-top:0">Con el mismo WiFi del local, abre Chrome y escribe:</p>
+        <p class="subtitulo" style="margin-top:0">${g?.nube ? 'Desde cualquier lugar con internet, abre Chrome o Safari y escribe:' : 'Con el mismo WiFi del local, abre Chrome y escribe:'}</p>
         ${g ? (g.red.length ? g.red.map((d) => `<p class="direccion-red">${esc(d)}</p>`).join('') : '<p class="aviso-suave">Esta computadora no está conectada a ninguna red.</p>') : '<p class="subtitulo">Cargando…</p>'}
-        <div class="descarga-app">
+        ${g?.nube ? `<p class="subtitulo">Luego toca <b>Instalar app</b> (Chrome: menú ⋮ → Instalar app · iPhone: Compartir → Agregar a inicio). El dispositivo mostrará un código: apruébalo abajo, en <b>Dispositivos autorizados</b>.</p>
+          ${instalable ? '<button class="btn btn-sec" data-accion="instalar-app">Instalar en este dispositivo</button>' : ''}` : ''}
+        <div class="descarga-app"${g?.nube ? ' hidden' : ''}>
           <b>App para Android</b>
           <p>En cada tablet o celular Android, abre en Chrome:</p>
           ${g && g.red.length ? `<p class="direccion-red">${esc(g.red[0])}/el-amiguito.apk</p>` : ''}
@@ -667,9 +692,13 @@ function vistaSeguridad() {
           ? `<p class="dato-grande">${g.respaldo.cantidad}<small> copia${g.respaldo.cantidad === 1 ? '' : 's'} guardada${g.respaldo.cantidad === 1 ? '' : 's'}</small></p>
              <p>Última: <b>${esc(fechaRespaldo(g.respaldo.ultimo))}</b></p>`
           : '<p class="aviso-suave">Todavía no hay respaldos: se crea uno al encender el servidor.</p>') : '<p class="subtitulo">Cargando…</p>'}
-        <p class="subtitulo">Se guarda una copia cifrada cada día (las últimas 30) en la carpeta <b>datos\\respaldos</b>. Una vez por semana, ejecuta <b>respaldo-a-pendrive.bat</b> en la computadora del local.</p>
+        <p class="subtitulo">${g?.nube
+          ? 'Se guarda una copia cada día (las últimas 30) en el disco del servidor. Una vez por semana, descarga una copia y guárdala en tu computadora o pendrive.'
+          : 'Se guarda una copia cifrada cada día (las últimas 30) en la carpeta <b>datos\\respaldos</b>. Una vez por semana, ejecuta <b>respaldo-a-pendrive.bat</b> en la computadora del local.'}</p>
+        <button class="btn btn-sec" data-accion="descargar-respaldo">Descargar respaldo ahora</button>
       </section>
     </div>
+    ${S.disp?.activo ? vistaDispositivos() : ''}
     <section class="panel placa">
       <h3>Cómo se protegen los datos</h3>
       <ul class="lista-proteccion">
@@ -678,7 +707,11 @@ function vistaSeguridad() {
         <li><b>Sesiones protegidas.</b> Las sesiones se guardan como huella (hash) y se cierran solas al terminar el turno.</li>
         <li><b>Código de activación.</b> Nadie puede crear la contraseña de un trabajador sin el código que le das tú.</li>
         <li><b>Freno a intentos.</b> Tras 5 contraseñas erradas, ese nombre se bloquea unos minutos.</li>
-        <li><b>Llave aparte.</b> La llave de cifrado está fuera de la carpeta del proyecto (no se sube a OneDrive). Guarda una copia en un pendrive: está explicado en LEEME.</li>
+        ${g?.nube
+          ? `<li><b>Llave aparte.</b> La llave de cifrado es una variable secreta del servidor, separada de la base de datos. Guarda una copia en un pendrive: está explicado en NUBE.md.</li>
+             <li><b>Solo dispositivos autorizados.</b> Quien abra la dirección desde otro equipo solo ve "Acceso restringido", sin el nombre del restaurante.</li>
+             <li><b>Conexión cifrada.</b> Todo viaja por HTTPS y el sistema no aparece en buscadores.</li>`
+          : '<li><b>Llave aparte.</b> La llave de cifrado está fuera de la carpeta del proyecto (no se sube a OneDrive). Guarda una copia en un pendrive: está explicado en LEEME.</li>'}
       </ul>
     </section>
   </div>`;
@@ -1570,6 +1603,31 @@ document.addEventListener('click', async (e) => {
 
     // dueño: mesas
     case 'agregar-mesa': formMesa(); break;
+    case 'quitar-dispositivo':
+      if (await confirmar(`¿Quitarle el acceso a "${el.dataset.nombre}"?`, 'Ese dispositivo dejará de abrir el sistema de inmediato. Para volver a usarlo tendrá que pedir acceso otra vez.', 'Sí, quitar acceso', true)) {
+        await hacer(() => api('DELETE', `/api/dispositivos/${id}`), 'Acceso quitado');
+      }
+      break;
+    case 'descargar-respaldo': {
+      el.disabled = true;
+      try {
+        const r = await fetch('/api/respaldo', { headers: { Authorization: `Bearer ${S.sesion.token}` } });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo descargar');
+        const nombre = (r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'el-amiguito.db';
+        const enlace = document.createElement('a');
+        enlace.href = URL.createObjectURL(await r.blob());
+        enlace.download = nombre;
+        document.body.append(enlace);
+        enlace.click();
+        setTimeout(() => { URL.revokeObjectURL(enlace.href); enlace.remove(); }, 1000);
+        toast('Respaldo descargado. Guárdalo en un lugar seguro.', 'ok');
+      } catch (err) { toast(err.message, 'error'); }
+      el.disabled = false;
+      break;
+    }
+    case 'instalar-app':
+      if (instalable) { instalable.prompt(); instalable = null; render(); }
+      break;
     case 'cerrar-sesiones':
       if (await confirmar('¿Cerrar todas las demás sesiones?', 'Todas las tablets y celulares tendrán que volver a entrar con su nombre y contraseña. Tu sesión sigue abierta.', 'Sí, cerrar sesiones', true)) {
         const r = await hacer(() => api('POST', '/api/seguridad/cerrar-sesiones'));
@@ -1678,6 +1736,11 @@ document.addEventListener('submit', async (e) => {
     }
     return;
   }
+  if (f.id === 'form-dispositivo') {
+    r = await hacer(() => api('POST', '/api/dispositivos/aprobar', { codigo: fd.get('codigo'), nombre: fd.get('nombre') }), `"${fd.get('nombre')}" ya puede usar el sistema`);
+    if (r) f.reset();
+    return;
+  }
   if (f.id === 'form-mi-clave') {
     try {
       await api('POST', '/api/mi-clave', { actual: fd.get('actual'), clave: fd.get('clave'), confirmar: fd.get('confirmar') });
@@ -1692,6 +1755,27 @@ document.addEventListener('submit', async (e) => {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').hidden) cerrarModal(); });
 window.addEventListener('hashchange', () => { if (S.sesion) cambiarVista(location.hash.slice(1)); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) verificarSesion(); });
+
+/* ---------- app instalable y sin internet ---------- */
+let instalable = null; // evento de Chrome para instalar la app (solo con HTTPS)
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); instalable = e; if (S.vista === 'seguridad') render(); });
+if ('serviceWorker' in navigator && window.isSecureContext && !enApp()) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
+function avisoRed() {
+  let a = $('#aviso-red');
+  if (navigator.onLine) { a?.remove(); return; }
+  if (!a) {
+    a = document.createElement('div');
+    a.id = 'aviso-red';
+    a.className = 'aviso-red';
+    a.setAttribute('role', 'alert');
+    a.textContent = 'Sin internet. Los cambios no se guardarán hasta que vuelva la conexión.';
+    document.body.append(a);
+  }
+}
+window.addEventListener('offline', avisoRed);
+window.addEventListener('online', () => { avisoRed(); if (S.sesion) refrescar(); });
 
 /* ---------- inicio ---------- */
 // la bienvenida cubre la pantalla mientras la app se prepara debajo

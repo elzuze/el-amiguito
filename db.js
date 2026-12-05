@@ -3,7 +3,10 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const carpeta = path.join(__dirname, 'datos');
+// En la nube la base vive en el disco permanente (RESTAURANTE_DATOS=/data); en el local, en ./datos
+const carpeta = process.env.RESTAURANTE_DATOS || path.join(__dirname, 'datos');
+// modo nube: Railway (o NUBE=1). Activa HTTPS obligatorio, dispositivos autorizados y la llave por variable secreta.
+const EN_NUBE = process.env.NUBE === '1' || !!process.env.RAILWAY_ENVIRONMENT;
 fs.mkdirSync(carpeta, { recursive: true });
 
 const db = new DatabaseSync(path.join(carpeta, 'restaurante.db'));
@@ -150,6 +153,25 @@ db.exec('PRAGMA secure_delete = ON;'); // lo borrado se sobrescribe con ceros, n
 if (!db.prepare('PRAGMA table_info(trabajadores)').all().some((c) => c.name === 'codigo')) {
   db.exec('ALTER TABLE trabajadores ADD COLUMN codigo TEXT'); // código de activación (cifrado) para la primera entrada
 }
+db.exec(`
+CREATE TABLE IF NOT EXISTS dispositivos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token TEXT NOT NULL UNIQUE,          -- huella (hash) del identificador guardado en el dispositivo
+  codigo TEXT,                         -- código que muestra mientras espera aprobación
+  estado TEXT NOT NULL DEFAULT 'pendiente',
+  nombre TEXT,                         -- cifrado: "Tablet cocina", "Celular de Rosa"...
+  equipo TEXT,                         -- cifrado: navegador / sistema del dispositivo
+  creado_en INTEGER NOT NULL,
+  aprobado_en INTEGER,
+  ultimo_uso INTEGER
+);
+`);
+if (EN_NUBE && !process.env.RESTAURANTE_CLAVE) {
+  // en la nube el disco del contenedor se borra en cada actualización: una llave creada ahí se perdería
+  throw new Error('Falta la variable secreta RESTAURANTE_CLAVE (64 caracteres hex).\n'
+    + '  Genérala en tu computadora con generar-clave-nube.bat, guárdala en tu pendrive\n'
+    + '  y agrégala en Railway → Variables. Está explicado en NUBE.md.');
+}
 cif.cargarLlave(!!db.prepare(`SELECT 1 FROM trabajadores WHERE nombre LIKE 'c1:%' LIMIT 1`).get());
 
 const generarCodigo = () => String(crypto.randomInt(100000, 1000000));
@@ -210,7 +232,14 @@ function respaldar() {
 }
 function estadoRespaldos() {
   const lista = listaRespaldos();
-  return { cantidad: lista.length, ultimo: lista.length ? lista[lista.length - 1].slice(12, 22) : null, carpeta: CARPETA_RESPALDOS };
+  return { cantidad: lista.length, ultimo: lista.length ? lista[lista.length - 1].slice(12, 22) : null };
+}
+// copia del momento para descargar (el dueño la guarda fuera del servidor). Devuelve la ruta de un archivo temporal.
+function copiaParaDescargar() {
+  fs.mkdirSync(CARPETA_RESPALDOS, { recursive: true });
+  const destino = path.join(CARPETA_RESPALDOS, `descarga-${process.pid}-${Date.now()}.tmp`);
+  db.exec(`VACUUM INTO '${destino.replace(/'/g, "''")}'`);
+  return destino;
 }
 
-module.exports = { db, transaccion, leerConfig, guardarConfig, generarCodigo, respaldar, estadoRespaldos };
+module.exports = { db, transaccion, leerConfig, guardarConfig, generarCodigo, respaldar, estadoRespaldos, copiaParaDescargar, EN_NUBE };

@@ -4,8 +4,13 @@
 # La firma vive en %LOCALAPPDATA%\ElAmiguito-build\firma: GUARDA UNA COPIA. Sin ella, las tablets
 # no aceptan actualizaciones de la app (habría que desinstalarla y volver a instalarla).
 
+# Uso:  compilar-apk.bat                                   → la app busca la computadora del local en el WiFi
+#       compilar-apk.bat -Servidor elamiguito.up.railway.app → la app abre directo el sistema en la nube
+
+param([string]$Servidor = '')
+
 $ErrorActionPreference = 'Stop'
-$aqui   = Split-Path -Parent $MyInvocation.MyCommand.Path
+$aqui  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $base   = Join-Path $env:LOCALAPPDATA 'ElAmiguito-build'
 $jdk    = Get-ChildItem $base -Directory -Filter 'jdk-17*' | Select-Object -First 1
 if (-not $jdk) { throw "No se encontró el JDK 17 en $base" }
@@ -33,7 +38,17 @@ if (Test-Path $salida) { Remove-Item $salida -Recurse -Force }
 New-Item -ItemType Directory -Force "$salida\gen", "$salida\clases", "$salida\dex" | Out-Null
 
 Paso 'recursos (íconos, textos, tema)'
-Ejecutar "$bt\aapt2.exe" @('compile', '--dir', (Join-Path $aqui 'res'), '-o', "$salida\recursos.zip")
+# se compila una copia de res/ para escribir la dirección del servidor sin tocar el original
+Copy-Item (Join-Path $aqui 'res') "$salida\res" -Recurse
+if ($Servidor) {
+  $s = $Servidor.Trim().TrimEnd('/')
+  if ($s -notmatch '^https?://') { $s = "https://$s" }
+  if ($s -notmatch '^https?://[A-Za-z0-9.-]+(:\d+)?$') { throw "Dirección inválida: $Servidor" }
+  $xml = "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<resources>`n    <string name=`"servidor_predeterminado`" translatable=`"false`">$s</string>`n</resources>`n"
+  Set-Content -Path "$salida\res\values\config.xml" -Value $xml -Encoding UTF8
+  Write-Host "    Servidor: $s"
+}
+Ejecutar "$bt\aapt2.exe" @('compile', '--dir', "$salida\res", '-o', "$salida\recursos.zip")
 Ejecutar "$bt\aapt2.exe" @('link', '-I', $androidJar, '--manifest', (Join-Path $aqui 'AndroidManifest.xml'),
   '-o', "$salida\base.apk", "$salida\recursos.zip", '--java', "$salida\gen",
   '--min-sdk-version', '21', '--target-sdk-version', '34', '--version-code', $versionCodigo, '--version-name', $versionNombre)

@@ -19,6 +19,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -52,6 +53,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * App de El Amiguito para tablets y celulares Android.
  * Abre el sistema que corre en la computadora del local (http://192.168.x.x:3000) a pantalla completa.
  * La primera vez busca sola el servidor en el WiFi; si la dirección cambia, lo vuelve a buscar.
+ * Si se compiló con una dirección en la nube (res/values/config.xml), abre esa dirección directamente.
  */
 public class MainActivity extends Activity {
 
@@ -79,7 +81,12 @@ public class MainActivity extends Activity {
         setContentView(raiz);
         pantallaCompleta();
 
+        String nube = getString(R.string.servidor_predeterminado).trim();
         String guardado = prefs.getString("servidor", null);
+        if (guardado == null && !nube.isEmpty()) {
+            guardado = normalizar(nube);
+            prefs.edit().putString("servidor", guardado).apply();
+        }
         if (guardado != null) abrir(guardado);
         else buscarServidor(true);
     }
@@ -122,6 +129,8 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setUserAgentString(s.getUserAgentString() + " ElAmiguitoApp/1.0");
         web.addJavascriptInterface(new Puente(), "ElAmiguitoApp");
+        // la cookie identifica a este dispositivo ante el servidor (dispositivos autorizados)
+        CookieManager.getInstance().setAcceptCookie(true);
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -141,8 +150,13 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
-                if (req.isForMainFrame()) {
-                    // la computadora pudo cambiar de dirección: buscarla de nuevo antes de mostrar el error
+                if (!req.isForMainFrame()) return;
+                String servidor = prefs.getString("servidor", "");
+                if (servidor.startsWith("https://")) {
+                    // servidor en la nube: no hay nada que buscar en el WiFi, solo esperar a que vuelva internet
+                    pantallaSinInternet(servidor);
+                } else {
+                    // la computadora del local pudo cambiar de dirección: buscarla de nuevo antes de mostrar el error
                     buscarServidor(false);
                 }
             }
@@ -177,6 +191,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        CookieManager.getInstance().flush();
         if (web != null) web.onPause();
         super.onPause();
     }
@@ -264,12 +279,16 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** "192.168.1.20" → http://192.168.1.20:3000 · "mirestaurante.up.railway.app" → https://mirestaurante.up.railway.app */
     private static String normalizar(String texto) {
         String t = texto.trim().replace(" ", "");
         if (t.isEmpty()) return null;
-        if (!t.startsWith("http://") && !t.startsWith("https://")) t = "http://" + t;
         while (t.endsWith("/")) t = t.substring(0, t.length() - 1);
-        if (!t.matches("^https?://[^/]+:\\d+$")) t = t + ":" + PUERTO;
+        if (!t.startsWith("http://") && !t.startsWith("https://")) {
+            boolean local = t.matches("^(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?$") || t.startsWith("localhost");
+            t = (local ? "http://" : "https://") + t;
+        }
+        if (t.startsWith("http://") && !t.matches("^http://[^/]+:\\d+$")) t = t + ":" + PUERTO;
         return t;
     }
 
@@ -347,7 +366,7 @@ public class MainActivity extends Activity {
     private void pantallaServidor(String error) {
         LinearLayout c = tarjeta();
         c.addView(texto("Conectar con el restaurante", 28, MADERA, true));
-        TextView ayuda = texto("Escribe la dirección que aparece en la app del dueño, en Seguridad → Conectar tablets (por ejemplo 192.168.1.20).", 17, TINTA_2, false);
+        TextView ayuda = texto("Escribe la dirección que aparece en la app del dueño, en Seguridad → Conectar tablets (por ejemplo 192.168.1.20 o mirestaurante.up.railway.app).", 17, TINTA_2, false);
         ayuda.setPadding(0, dp(10), 0, dp(18));
         c.addView(ayuda);
 
@@ -370,7 +389,7 @@ public class MainActivity extends Activity {
         campo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         campo.setImeOptions(EditorInfo.IME_ACTION_GO);
         String actual = prefs.getString("servidor", null);
-        if (actual != null) campo.setText(actual.replace("http://", "").replace(":" + PUERTO, ""));
+        if (actual != null) campo.setText(actual.replace("https://", "").replace("http://", "").replace(":" + PUERTO, ""));
         c.addView(campo, new LinearLayout.LayoutParams(-1, -2));
 
         Button conectar = boton("Conectar", true);
@@ -395,13 +414,70 @@ public class MainActivity extends Activity {
         mostrar(c);
     }
 
+    private void pantallaSinInternet(final String servidor) {
+        LinearLayout c = tarjeta();
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        c.addView(texto("Sin conexión", 30, MADERA, true));
+        TextView m = texto("No se puede llegar al sistema. Revisa el WiFi o los datos móviles. Se reintenta solo cada 5 segundos.", 18, TINTA_2, false);
+        m.setGravity(Gravity.CENTER);
+        m.setPadding(0, dp(12), 0, dp(18));
+        c.addView(m);
+        Button reintentar = boton("Reintentar ahora", true);
+        c.addView(reintentar, new LinearLayout.LayoutParams(-1, -2));
+        Button cambiar = boton("Cambiar de servidor", false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(10), 0, 0);
+        c.addView(cambiar, lp);
+        final Runnable intento = new Runnable() {
+            @Override public void run() {
+                if (web != null && web.getParent() == null && !buscando) probarYAbrirSilencioso(servidor, this);
+            }
+        };
+        reintentar.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { principal.removeCallbacks(intento); abrir(servidor); }
+        });
+        cambiar.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { principal.removeCallbacks(intento); pantallaServidor(null); }
+        });
+        mostrar(c);
+        principal.postDelayed(intento, 5000);
+    }
+
+    private void probarYAbrirSilencioso(final String servidor, final Runnable reintento) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final boolean ok = respondeAlgo(servidor);
+                principal.post(new Runnable() {
+                    @Override public void run() {
+                        if (ok) abrir(servidor); else principal.postDelayed(reintento, 5000);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** En la nube, un dispositivo sin autorizar recibe 403 en la API: igual cuenta como "hay conexión". */
+    private static boolean respondeAlgo(String base) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(base + "/api/salud").openConnection();
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(4000);
+            return c.getResponseCode() > 0;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     private void probarYAbrir(String escrito) {
         final String url = normalizar(escrito);
         if (url == null) return;
         pantallaBuscando("Conectando con " + url.replace("http://", "") + "…");
         new Thread(new Runnable() {
             @Override public void run() {
-                final boolean ok = esServidor(url, 4000);
+                final boolean ok = url.startsWith("https://") ? respondeAlgo(url) : esServidor(url, 4000);
                 principal.post(new Runnable() {
                     @Override public void run() {
                         if (ok) {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dirección del sistema en la nube (por ejemplo https://elamiguito.up.railway.app).
+         Vacío = buscar la computadora del local en el WiFi. compilar-apk.bat -Servidor la rellena al compilar. -->
+    <string name="servidor_predeterminado" translatable="false"></string>
+</resources>

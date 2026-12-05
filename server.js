@@ -12,7 +12,10 @@ try {
   console.error(`\n  No se pudo abrir la base de datos.\n  ${e.message}\n`);
   process.exit(3);
 }
-const { db, transaccion, leerConfig, guardarConfig, generarCodigo, respaldar, estadoRespaldos } = base;
+const { db, transaccion, leerConfig, guardarConfig, generarCodigo, respaldar, estadoRespaldos, copiaParaDescargar, EN_NUBE } = base;
+// dispositivos autorizados: obligatorio en la nube, opcional en el local (DISPOSITIVOS=1)
+const CON_DISPOSITIVOS = EN_NUBE || process.env.DISPOSITIVOS === '1';
+const URL_PUBLICA = process.env.URL_PUBLICA || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '');
 const { cifrar, descifrar, normalizarNombre, indiceNombre, hashToken } = require('./cifrado');
 
 const PUERTO = Number(process.env.PORT) || 3000;
@@ -85,6 +88,7 @@ const CABECERAS_SEGURIDAD = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Resource-Policy': 'same-origin',
+  'X-Robots-Tag': 'noindex, nofollow, noarchive',
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     + "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
     + "form-action 'self'; object-src 'none'",
@@ -142,6 +146,15 @@ function usuarioDeToken(token) {
   const fila = db.prepare(`SELECT t.*, s.expira_en FROM sesiones s JOIN trabajadores t ON t.id = s.trabajador_id
                            WHERE s.token = ? AND s.expira_en > ? AND t.activo = 1`).get(hashToken(token), Date.now());
   return fila ? { ...fila, nombre: descifrar(fila.nombre) } : null;
+}
+
+// IP del cliente: en la nube llega detrás del proxy del proveedor, que agrega la IP real al final de X-Forwarded-For
+function ipDe(req) {
+  if (EN_NUBE) {
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (xff.length) return xff[xff.length - 1];
+  }
+  return req.socket.remoteAddress || '';
 }
 
 // freno a contraseñas adivinadas: 5 fallos bloquean ese nombre (1 min, luego 2, 4… hasta 30 min)
@@ -326,13 +339,17 @@ const ruta = (metodo, patron, roles, fn) => rutas.push({ metodo, patron: new Reg
 const TODOS = [];
 const DUENO = ['dueno'];
 
+ruta('GET', '/api/salud', null, () => ({ ok: true }));
+
 ruta('GET', '/api/inicio', null, () => ({
   necesitaDueno: !hayDueno(),
   turno: { inicio: leerConfig('turno_inicio'), fin: leerConfig('turno_fin') },
 }));
 
-ruta('POST', '/api/configurar', null, (b) => {
+ruta('POST', '/api/configurar', null, (b, p, u, token, req) => {
   if (hayDueno()) throw new ErrorApi(409, 'El restaurante ya tiene dueño registrado');
+  // con dispositivos autorizados, solo un dispositivo aprobado con el código de instalación llega hasta aquí
+  if (CON_DISPOSITIVOS && !req.dispositivo) throw new ErrorApi(403, 'Dispositivo no autorizado', { dispositivo: false });
   const nombre = texto(b.nombre, 80);
   if (nombre.split(' ').length < 2) throw new ErrorApi(400, 'Escribe nombre y apellido');
   validarNuevaClave(b.clave, b.confirmar);
@@ -345,7 +362,7 @@ ruta('POST', '/api/configurar', null, (b) => {
 ruta('POST', '/api/entrar', null, (b, p, u, token, req) => {
   const clave = claveNombre(b.nombre);
   if (!clave) throw new ErrorApi(400, 'Escribe tu nombre y apellido');
-  const ip = `ip:${req.socket.remoteAddress}`;
+  const ip = `ip:${ipDe(req)}`;
   revisarIntentos(clave, ip);
   const t = db.prepare('SELECT * FROM trabajadores WHERE nombre_clave = ? AND activo = 1').get(clave);
   if (!t) { fallo(clave, ip); throw new ErrorApi(401, 'No encontramos ese nombre. Pídele al dueño que te registre.'); }
@@ -643,7 +660,7 @@ ruta('DELETE', '/api/trabajadores/(\\d+)', DUENO, (b, [id], u) => {
 ruta('POST', '/api/mi-clave', TODOS, (b, p, u, token, req) => {
   const k = `clave:${u.id}`;
   revisarIntentos(k);
-  if (!claveCorrecta(u, b.actual)) { fallo(k, `ip:${req.socket.remoteAddress}`); throw new ErrorApi(401, 'La contraseña actual no es correcta'); }
+  if (!claveCorrecta(u, b.actual)) { fallo(k, `ip:${ipDe(req)}`); throw new ErrorApi(401, 'La contraseña actual no es correcta'); }
   validarNuevaClave(b.clave, b.confirmar);
   if (claveCorrecta(u, b.clave)) throw new ErrorApi(400, 'La nueva contraseña debe ser distinta de la actual');
   fijarClave(u.id, b.clave);
@@ -657,12 +674,151 @@ ruta('GET', '/api/seguridad', DUENO, () => {
   const porCargo = db.prepare(`SELECT t.cargo, COUNT(*) AS n FROM sesiones s JOIN trabajadores t ON t.id = s.trabajador_id
                                 WHERE s.expira_en > ? GROUP BY t.cargo`).all(Date.now());
   const sinClave = db.prepare('SELECT COUNT(*) AS n FROM trabajadores WHERE activo = 1 AND clave_hash IS NULL').get().n;
-  return { sesiones: porCargo, sinClave, cifrado: true, red: direccionesRed(), respaldo: estadoRespaldos() };
+  return {
+    sesiones: porCargo, sinClave, cifrado: true, red: direccionesRed(), respaldo: estadoRespaldos(),
+    nube: EN_NUBE, dispositivos: CON_DISPOSITIVOS,
+  };
 });
 ruta('POST', '/api/seguridad/cerrar-sesiones', DUENO, (b, p, u, token) => {
   const r = db.prepare('DELETE FROM sesiones WHERE token <> ?').run(hashToken(token));
   for (const c of clientes) if (c.token !== hashToken(token)) { c.res.write('event: sesion\ndata: {"tipo":"cerrada"}\n\n'); c.res.end(); clientes.delete(c); }
   return { ok: true, cerradas: r.changes };
+});
+
+// --- dispositivos autorizados ---
+// Cada tablet o celular guarda un identificador aleatorio en una cookie (HttpOnly). El servidor solo guarda su huella.
+// Un dispositivo nuevo pide acceso y muestra un código; el dueño escribe ese código en Seguridad para aprobarlo.
+const COOKIE_DISP = 'ea_disp';
+const LETRAS_CODIGO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I/L para dictarlo sin errores
+const codigoAleatorio = (n) => Array.from({ length: n }, () => LETRAS_CODIGO[crypto.randomInt(LETRAS_CODIGO.length)]).join('');
+const normalizarCodigo = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+function leerCookie(req, nombre) {
+  for (const parte of String(req.headers.cookie || '').split(';')) {
+    const i = parte.indexOf('=');
+    if (i > 0 && parte.slice(0, i).trim() === nombre) return decodeURIComponent(parte.slice(i + 1).trim());
+  }
+  return '';
+}
+function fijarCookieDispositivo(res, token) {
+  res.setHeader('Set-Cookie', `${COOKIE_DISP}=${token}; Path=/; Max-Age=${2 * 365 * 86400}; HttpOnly; SameSite=Lax${EN_NUBE ? '; Secure' : ''}`);
+}
+function dispositivoDe(req) {
+  const t = leerCookie(req, COOKIE_DISP);
+  if (!t || t.length > 100) return null;
+  return db.prepare('SELECT * FROM dispositivos WHERE token = ?').get(hashToken(t)) || null;
+}
+const resumenEquipo = (ua) => {
+  const s = String(ua || '');
+  const so = /Android/i.test(s) ? 'Android' : /iPhone|iPad/i.test(s) ? 'iPhone/iPad' : /Windows/i.test(s) ? 'Windows' : /Mac OS/i.test(s) ? 'Mac' : /Linux/i.test(s) ? 'Linux' : 'Otro';
+  const app = /ElAmiguitoApp/.test(s) ? 'app El Amiguito' : /Edg\//.test(s) ? 'Edge' : /Chrome\//.test(s) ? 'Chrome' : /Safari\//.test(s) ? 'Safari' : /Firefox\//.test(s) ? 'Firefox' : 'navegador';
+  return `${so} · ${app}`;
+};
+
+// código de administrador: aparece SOLO en los registros del servidor (consola o Railway → Logs).
+// Sirve para autorizar el primer dispositivo (instalación) o para recuperar el acceso. Se usa una sola vez.
+let codigoAdmin = null;
+function anunciarCodigoAdmin() {
+  if (!CON_DISPOSITIVOS) return;
+  if (process.env.RESTAURANTE_RECUPERAR === '1') {
+    const { recuperarDueno } = require('./recuperar-dueno');
+    for (const d of recuperarDueno()) console.log(`  Recuperación: "${d.nombre}" crea su contraseña nueva con el código de activación ${d.codigo}`);
+    console.log('  IMPORTANTE: quita la variable RESTAURANTE_RECUPERAR en Railway cuando termines.');
+  }
+  const sinDispositivos = !db.prepare(`SELECT 1 FROM dispositivos WHERE estado = 'aprobado' LIMIT 1`).get();
+  if (!hayDueno() || sinDispositivos || process.env.RESTAURANTE_RECUPERAR === '1') {
+    const c = codigoAleatorio(10);
+    codigoAdmin = c;
+    console.log('\n  ==================================================');
+    console.log(`  CÓDIGO DE INSTALACIÓN: ${c.slice(0, 5)}-${c.slice(5)}`);
+    console.log('  Escríbelo en el primer dispositivo (el del dueño).');
+    console.log('  Sirve una sola vez. Al reiniciar el servidor cambia.');
+    console.log('  ==================================================\n');
+  }
+}
+
+const intentosDisp = new Map(); // freno por IP a pedidos de acceso y códigos de instalación
+function frenoDisp(req, tipo, maximo, minutos) {
+  const k = `${tipo}:${ipDe(req)}`;
+  const ahora = Date.now();
+  const i = intentosDisp.get(k);
+  if (i && i.hasta > ahora && i.n >= maximo) throw new ErrorApi(429, 'Demasiados intentos. Espera unos minutos.');
+  if (!i || i.hasta <= ahora) intentosDisp.set(k, { n: 1, hasta: ahora + minutos * 60000 });
+  else i.n += 1;
+}
+setInterval(() => { const a = Date.now(); for (const [k, v] of intentosDisp) if (v.hasta < a) intentosDisp.delete(k); }, 600000).unref();
+
+ruta('GET', '/api/dispositivo', null, (b, p, u, token, req) => {
+  const d = dispositivoDe(req);
+  return {
+    estado: d ? d.estado : 'ninguno',
+    codigo: d && d.estado === 'pendiente' ? `${d.codigo.slice(0, 3)}-${d.codigo.slice(3)}` : null,
+    instalacion: !!codigoAdmin,
+  };
+});
+
+ruta('POST', '/api/dispositivo/solicitar', null, (b, p, u, token, req, res) => {
+  const actual = dispositivoDe(req);
+  if (actual) return { estado: actual.estado, codigo: actual.codigo ? `${actual.codigo.slice(0, 3)}-${actual.codigo.slice(3)}` : null };
+  frenoDisp(req, 'solicitud', 5, 60);
+  db.prepare(`DELETE FROM dispositivos WHERE estado = 'pendiente' AND creado_en < ?`).run(Date.now() - 24 * 3600000);
+  if (db.prepare(`SELECT COUNT(*) AS n FROM dispositivos WHERE estado = 'pendiente'`).get().n >= 30) {
+    throw new ErrorApi(429, 'Hay demasiadas solicitudes pendientes. Inténtalo más tarde.');
+  }
+  const t = crypto.randomBytes(32).toString('hex');
+  let codigo;
+  do codigo = codigoAleatorio(6); while (db.prepare(`SELECT 1 FROM dispositivos WHERE codigo = ? AND estado = 'pendiente'`).get(codigo));
+  db.prepare('INSERT INTO dispositivos (token, codigo, estado, equipo, creado_en) VALUES (?,?,?,?,?)')
+    .run(hashToken(t), codigo, 'pendiente', cifrar(resumenEquipo(req.headers['user-agent'])), Date.now());
+  fijarCookieDispositivo(res, t);
+  return { estado: 'pendiente', codigo: `${codigo.slice(0, 3)}-${codigo.slice(3)}` };
+});
+
+ruta('POST', '/api/dispositivo/instalar', null, (b, p, u, token, req, res) => {
+  frenoDisp(req, 'instalar', 5, 15);
+  const escrito = normalizarCodigo(b.codigo);
+  const ok = codigoAdmin && escrito.length === codigoAdmin.length
+    && crypto.timingSafeEqual(Buffer.from(escrito), Buffer.from(codigoAdmin));
+  if (!ok) throw new ErrorApi(400, 'Código incorrecto');
+  codigoAdmin = null; // un solo uso
+  const t = crypto.randomBytes(32).toString('hex');
+  const actual = dispositivoDe(req);
+  if (actual) db.prepare('DELETE FROM dispositivos WHERE id = ?').run(actual.id);
+  db.prepare('INSERT INTO dispositivos (token, estado, nombre, equipo, creado_en, aprobado_en) VALUES (?,?,?,?,?,?)')
+    .run(hashToken(t), 'aprobado', cifrar('Dispositivo del dueño'), cifrar(resumenEquipo(req.headers['user-agent'])), Date.now(), Date.now());
+  fijarCookieDispositivo(res, t);
+  return { ok: true };
+});
+
+ruta('GET', '/api/dispositivos', DUENO, (b, p, u, token, req) => {
+  db.prepare(`DELETE FROM dispositivos WHERE estado = 'pendiente' AND creado_en < ?`).run(Date.now() - 24 * 3600000);
+  const filas = db.prepare(`SELECT id, nombre, equipo, aprobado_en, ultimo_uso FROM dispositivos WHERE estado = 'aprobado' ORDER BY aprobado_en`).all();
+  return {
+    activo: CON_DISPOSITIVOS,
+    pendientes: db.prepare(`SELECT COUNT(*) AS n FROM dispositivos WHERE estado = 'pendiente'`).get().n,
+    lista: filas.map((f) => ({ ...f, nombre: descifrar(f.nombre), equipo: descifrar(f.equipo), actual: req.dispositivo?.id === f.id })),
+  };
+});
+
+ruta('POST', '/api/dispositivos/aprobar', DUENO, (b, p, u, token, req) => {
+  frenoDisp(req, 'aprobar', 10, 15);
+  const codigo = normalizarCodigo(b.codigo);
+  const nombre = texto(b.nombre, 60);
+  if (!nombre) throw new ErrorApi(400, 'Ponle un nombre al dispositivo (por ejemplo "Tablet cocina")');
+  const d = codigo.length === 6 && db.prepare(`SELECT id FROM dispositivos WHERE codigo = ? AND estado = 'pendiente' AND creado_en > ?`)
+    .get(codigo, Date.now() - 24 * 3600000);
+  if (!d) throw new ErrorApi(404, 'No hay ningún dispositivo esperando con ese código. Revisa el código en la pantalla del dispositivo.');
+  db.prepare(`UPDATE dispositivos SET estado = 'aprobado', codigo = NULL, nombre = ?, aprobado_en = ? WHERE id = ?`).run(cifrar(nombre), Date.now(), d.id);
+  return { ok: true };
+});
+
+ruta('DELETE', '/api/dispositivos/(\\d+)', DUENO, (b, p, u, token, req) => {
+  const id = entero(p[0]);
+  if (req.dispositivo?.id === id) throw new ErrorApi(400, 'No puedes quitarle el permiso al dispositivo que estás usando ahora.');
+  const r = db.prepare('DELETE FROM dispositivos WHERE id = ?').run(id);
+  if (!r.changes) throw new ErrorApi(404, 'Ese dispositivo ya no existe');
+  for (const c of clientes) if (c.dispositivo === id) { c.res.write('event: sesion\ndata: {"tipo":"cerrada"}\n\n'); c.res.end(); clientes.delete(c); }
+  return { ok: true };
 });
 
 // --- turno ---
@@ -694,7 +850,8 @@ const TIPOS = {
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive',
 };
 
-function archivoEstatico(req, res, url) {
+const ARCHIVOS_ACCESO = new Set(['/acceso.html', '/acceso.js']);
+function archivoEstatico(req, res, url, sinCache = false) {
   let rel;
   try { rel = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end(); }
   if (rel === '/') rel = '/index.html';
@@ -707,7 +864,7 @@ function archivoEstatico(req, res, url) {
     const ext = path.extname(archivo);
     res.writeHead(200, {
       'Content-Type': TIPOS[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.webp' ? 'public, max-age=86400' : 'no-cache',
+      'Cache-Control': sinCache ? 'no-store' : (ext === '.webp' ? 'public, max-age=86400' : 'no-cache'),
       ...(ext === '.apk' ? { 'Content-Disposition': 'attachment; filename="el-amiguito.apk"' } : {}),
     });
     res.end(datos);
@@ -731,13 +888,64 @@ async function atender(req, res) {
   let url;
   try { url = new URL(req.url, 'http://local'); } catch { res.writeHead(400); return res.end(); }
 
+  if (EN_NUBE) {
+    // el proveedor termina el HTTPS y avisa con X-Forwarded-Proto; todo lo que llegue por http se redirige
+    if (req.headers['x-forwarded-proto'] === 'http' && url.pathname !== '/api/salud') {
+      // con dirección oficial conocida se usa esa (no se confía en la cabecera Host que manda el cliente)
+      const destino = URL_PUBLICA || `https://${String(req.headers.host || '').replace(/[^\w.:-]/g, '')}`;
+      res.writeHead(301, { Location: `${destino}${url.pathname}${url.search}` });
+      return res.end();
+    }
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  }
+
+  if (url.pathname === '/robots.txt') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('User-agent: *\nDisallow: /\n');
+  }
+
+  if (CON_DISPOSITIVOS) {
+    const libre = url.pathname === '/api/salud' || /^\/api\/dispositivo(\/(solicitar|instalar))?$/.test(url.pathname)
+      || ARCHIVOS_ACCESO.has(url.pathname);
+    const d = dispositivoDe(req);
+    if (d && d.estado === 'aprobado') {
+      req.dispositivo = d;
+      if (!d.ultimo_uso || Date.now() - d.ultimo_uso > 5 * 60000) {
+        db.prepare('UPDATE dispositivos SET ultimo_uso = ? WHERE id = ?').run(Date.now(), d.id);
+      }
+    } else if (!libre) {
+      // dispositivo desconocido: no ve la app, ni el logo, ni el nombre del restaurante
+      if (url.pathname.startsWith('/api/')) return enviar(res, 403, { error: 'Dispositivo no autorizado', dispositivo: false });
+      return archivoEstatico(req, res, new URL('/acceso.html', 'http://local'), true);
+    }
+  }
+
+  // descarga de un respaldo completo (solo el dueño). Los nombres del personal van cifrados dentro.
+  if (url.pathname === '/api/respaldo' && req.method === 'GET') {
+    const u = usuarioDeToken(tokenDe(req, url));
+    if (!u || u.cargo !== 'dueno') return enviar(res, u ? 403 : 401, { error: 'Solo el dueño puede descargar respaldos' });
+    let archivo;
+    try { archivo = copiaParaDescargar(); } catch (e) { console.error(e); return enviar(res, 500, { error: 'No se pudo crear el respaldo' }); }
+    const hoy = new Date().toLocaleDateString('sv-SE');
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': `attachment; filename="el-amiguito-${hoy}.db"`,
+      'Cache-Control': 'no-store',
+    });
+    const flujo = fs.createReadStream(archivo);
+    const borrar = () => fs.rm(archivo, { force: true }, () => {});
+    flujo.on('close', borrar);
+    flujo.on('error', () => { borrar(); res.destroy(); });
+    return flujo.pipe(res);
+  }
+
   if (url.pathname === '/api/eventos') {
     const u = usuarioDeToken(tokenDe(req, url));
     if (!u) { res.writeHead(401); return res.end(); }
     if (clientes.size > 200) { res.writeHead(503); return res.end(); }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write('retry: 3000\n\n');
-    const cliente = { res, expira: u.expira_en, token: hashToken(tokenDe(req, url)) };
+    const cliente = { res, expira: u.expira_en, token: hashToken(tokenDe(req, url)), dispositivo: req.dispositivo?.id || null };
     clientes.add(cliente);
     req.on('close', () => clientes.delete(cliente));
     return;
@@ -765,7 +973,7 @@ async function atender(req, res) {
       }
       const cuerpo = req.method === 'GET' ? {} : await leerCuerpo(req);
       if (cuerpo === null || typeof cuerpo !== 'object' || Array.isArray(cuerpo)) throw new ErrorApi(400, 'Cuerpo inválido');
-      return enviar(res, 200, r.fn(cuerpo, m.slice(1), usuario, token, req));
+      return enviar(res, 200, r.fn(cuerpo, m.slice(1), usuario, token, req, res));
     } catch (e) {
       if (e instanceof ErrorApi) return enviar(res, e.status, { error: e.message, ...(e.extra || {}) });
       console.error(e);
@@ -777,6 +985,7 @@ async function atender(req, res) {
 
 // direcciones para conectar tablets y celulares (solo redes locales, sin adaptadores virtuales)
 function direccionesRed() {
+  if (EN_NUBE) return URL_PUBLICA ? [URL_PUBLICA] : [];
   const lista = [];
   for (const [nombre, ifaces] of Object.entries(os.networkInterfaces())) {
     if (/vEthernet|VirtualBox|VMware|WSL|Hyper-V|docker|Loopback/i.test(nombre)) continue;
@@ -801,6 +1010,8 @@ servidor.listen(PUERTO, '0.0.0.0', () => {
   console.log('\n  Restaurante El Amiguito — sistema de gestión');
   console.log(`  En esta computadora:  http://localhost:${PUERTO}`);
   for (const d of direccionesRed()) console.log(`  En tablets/celulares: ${d}`);
+  if (EN_NUBE) console.log('  Modo nube: HTTPS obligatorio y solo dispositivos autorizados.');
+  anunciarCodigoAdmin();
   if (respaldar()) console.log('  Respaldo del día guardado en datos\\respaldos');
   setInterval(respaldar, 60 * 60 * 1000).unref(); // revisa cada hora: si cambió el día, guarda otro
   console.log('\n  (Deja esta ventana abierta mientras el restaurante esté funcionando)\n');

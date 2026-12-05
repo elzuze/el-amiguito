@@ -1,5 +1,7 @@
 # Restaurante El Amiguito: sistema de gestión
 
+> **Dos formas de usarlo:** en una computadora del local, siguiendo **ENTREGA.md** (gratis y sin internet), o **en la nube**, siguiendo **NUBE.md** (funciona 24/7 desde cualquier lugar, unos 5 USD al mes).
+>
 > Para instalarlo en un restaurante, sigue **ENTREGA.md**. Ahí está todo: el instalador, las tablets, los respaldos y qué hacer si algo falla.
 
 ## Cómo encenderlo

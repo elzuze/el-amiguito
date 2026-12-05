@@ -158,6 +158,13 @@ img { display: block; max-width: 100%; }
 .descarga-app a.btn { text-decoration: none; }
 .descarga-app .direccion-red { font-size: 19px; align-self: stretch; }
 .entrada-extra { display: block; margin: 14px auto 0; text-align: center; }
+.form-dispositivo { display: grid; grid-template-columns: minmax(150px, 220px) minmax(180px, 1fr) auto; gap: 12px; align-items: end; margin-bottom: 14px; }
+.form-dispositivo .btn { min-height: 52px; }
+@media (max-width: 700px) { .form-dispositivo { grid-template-columns: 1fr; } }
+.lista-dispositivos { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lista-dispositivos li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 6px; background: rgba(255,255,255,.55); border: 1px solid rgba(118,90,67,.18); }
+.lista-dispositivos small { display: block; color: var(--tinta-2); font-size: 14px; }
+.aviso-red { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 90; max-width: calc(100vw - 32px); padding: 12px 18px; border-radius: 6px; background: var(--rojo, #B5462A); color: #fff; font-weight: 600; font-size: 17px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
 .direccion-red { margin: 6px 0; padding: 12px 14px; border-radius: 6px; background: var(--ambar-claro); color: var(--tinta); font-size: 24px; font-weight: 600; letter-spacing: .02em; font-variant-numeric: tabular-nums; user-select: all; overflow-wrap: anywhere; }
 .usuario-datos { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
 .usuario-datos b { font-size: 15px; color: var(--crema); }

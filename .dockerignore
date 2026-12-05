@@ -1,0 +1,10 @@
+datos/
+entrega/
+android/
+.git/
+.claude/
+*.bat
+*.md
+*.db
+*.key
+*.jks
