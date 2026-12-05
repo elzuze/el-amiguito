@@ -45,15 +45,25 @@ El sistema funciona **dentro del local, sin internet**. Una computadora del rest
 
 ## 5. Conectar las tablets
 
-1. En la app del dueño, abre **Seguridad → Conectar tablets y celulares**. Ahí aparece la dirección, por ejemplo `http://192.168.1.20:3000`.
-2. En cada tablet, con el WiFi del local, abre Chrome y escribe esa dirección.
-3. En el menú ⋮ de Chrome, elige **Agregar a pantalla de inicio**. Queda el ícono de El Amiguito.
-4. Dentro de la app, el botón de pantalla completa (arriba, junto a "Salir") la pone en **pantalla completa**.
-5. Cada trabajador entra con su nombre, su código de activación y su nueva contraseña.
+### Android: instalar la app (recomendado)
+1. En la app del dueño, abre **Seguridad → Conectar tablets y celulares**. Ahí aparece la dirección de descarga, por ejemplo `http://192.168.1.20:3000/el-amiguito.apk`.
+2. En cada tablet o celular, conectado al WiFi del local, abre Chrome y escribe esa dirección. Se descarga **el-amiguito.apk** (unos 110 KB).
+3. Toca el archivo descargado y elige **Instalar**. La primera vez, Android pide permitir "instalar apps de esta fuente" para Chrome: actívalo, vuelve e instala.
+4. Abre **El Amiguito**. La app **busca sola** la computadora del local en el WiFi. Si no la encuentra, escribe la dirección (por ejemplo `192.168.1.20`).
+5. La app se abre a pantalla completa y mantiene la pantalla encendida, ideal para la cocina y la caja. Si la computadora cambia de dirección, la vuelve a buscar sola.
+6. Cada trabajador entra con su nombre, su código de activación y su nueva contraseña.
+
+En la pantalla de entrada, Chrome en Android también muestra el enlace **"Instalar la app para Android"**.
+
+### iPhone o iPad
+Abre la dirección (`http://192.168.1.20:3000`) en Safari y elige **Compartir → Agregar a inicio**.
 
 **Importante: fija la dirección.** El router puede cambiar la dirección de la computadora al reiniciarse, y entonces las tablets dejan de conectar. Para evitarlo, entra a la configuración del router (normalmente `192.168.1.1` o `192.168.0.1`; el usuario y la contraseña suelen estar en una etiqueta del router) y busca **"Reserva DHCP"** o **"IP estática / Address Reservation"**. Ahí reserva la dirección actual para la computadora del local.
 
 ## 6. Mantenimiento
+
+- **Actualizar la app Android:** cambia `versionCode` (súmale 1) y `versionName` en `android/AndroidManifest.xml`, ejecuta **compilar-apk.bat** y vuelve a crear el paquete. En las tablets se descarga e instala el APK nuevo **encima** del anterior; no se pierde la sesión.
+- **Firma de la app:** está en `%LOCALAPPDATA%\ElAmiguito-build\firma` (en **tu** computadora de desarrollo). **Guarda una copia.** Sin ella no puedes publicar actualizaciones: Android las rechaza y habría que desinstalar y reinstalar la app en cada tablet.
 
 - **Respaldos:** se guarda solo una copia cifrada cada día (las últimas 30) en `datos\respaldos`. Una vez por semana, ejecuta **respaldo-a-pendrive.bat**.
 - **Si la computadora se daña o se cambia:** instala el ZIP en la nueva computadora, ejecuta **restaurar-respaldo.bat** con el pendrive y después **instalar.bat**.

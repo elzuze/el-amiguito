@@ -358,6 +358,9 @@ async function iniciar() {
 }
 
 let modoEntrada = { modo: 'entrar', nombre: '' };
+// dentro de la app Android (WebView) existe el puente window.ElAmiguitoApp
+const enApp = () => typeof window.ElAmiguitoApp === 'object' && window.ElAmiguitoApp !== null;
+
 function pantallaEntrada(modo, mensaje = '', nombre = '') {
   modoEntrada = { modo, nombre };
   document.body.classList.remove('con-nav');
@@ -386,6 +389,8 @@ function pantallaEntrada(modo, mensaje = '', nombre = '') {
           <button class="btn btn-principal btn-ancho" type="submit">${t.boton}</button>
           ${modo === 'primera' ? '<button class="btn-texto" type="button" data-accion="volver-entrada">No soy yo</button>' : ''}
         </form>
+        ${enApp() ? '<button class="btn-texto entrada-extra" type="button" data-accion="cambiar-servidor">Conectar con otro servidor</button>'
+          : (/Android/i.test(navigator.userAgent) && modo !== 'configurar' ? '<a class="btn-texto entrada-extra" href="el-amiguito.apk" download>Instalar la app para Android</a>' : '')}
       </div>
     </div>`;
   setTimeout(() => $('#form-entrada [autofocus]')?.focus(), 80);
@@ -443,7 +448,7 @@ function montarApp() {
       <div class="usuario">
         <span class="conexion" id="conexion" role="status" title="Conectando"></span>
         <div class="usuario-datos"><b>${esc(u.nombre)}</b><small>${esc(CARGOS[u.cargo])} · hasta las ${hora(S.sesion.expira_en)}</small></div>
-        ${document.fullscreenEnabled ? `<button class="btn-pantalla" data-accion="pantalla-completa" title="Pantalla completa" aria-label="Pantalla completa">${icono(document.fullscreenElement ? 'pantallaSalir' : 'pantalla')}</button>` : ''}
+        ${document.fullscreenEnabled && !enApp() ? `<button class="btn-pantalla" data-accion="pantalla-completa" title="Pantalla completa" aria-label="Pantalla completa">${icono(document.fullscreenElement ? 'pantallaSalir' : 'pantalla')}</button>` : ''}
         <button class="btn-salir" data-accion="salir" title="Cerrar sesión">${icono('salir')}<span>Salir</span></button>
       </div>
     </header>
@@ -647,7 +652,14 @@ function vistaSeguridad() {
         <h3>Conectar tablets y celulares</h3>
         <p class="subtitulo" style="margin-top:0">Con el mismo WiFi del local, abre Chrome y escribe:</p>
         ${g ? (g.red.length ? g.red.map((d) => `<p class="direccion-red">${esc(d)}</p>`).join('') : '<p class="aviso-suave">Esta computadora no está conectada a ninguna red.</p>') : '<p class="subtitulo">Cargando…</p>'}
-        <p class="subtitulo">Luego, en el menú ⋮ de Chrome, elige <b>Agregar a pantalla de inicio</b>. Dentro de la app, el botón de pantalla completa (arriba, junto a "Salir") quita las barras de Chrome.</p>
+        <div class="descarga-app">
+          <b>App para Android</b>
+          <p>En cada tablet o celular Android, abre en Chrome:</p>
+          ${g && g.red.length ? `<p class="direccion-red">${esc(g.red[0])}/el-amiguito.apk</p>` : ''}
+          <p class="subtitulo">Descarga el archivo, tócalo y elige <b>Instalar</b> (la primera vez Android pide permitir "instalar apps de esta fuente"). La app encuentra sola este sistema en el WiFi.</p>
+          <a class="btn btn-sec" href="el-amiguito.apk" download>Descargar el APK</a>
+        </div>
+        <p class="subtitulo">En iPhone o iPad: abre la dirección en Safari y elige <b>Compartir → Agregar a inicio</b>.</p>
       </section>
       <section class="panel placa">
         <h3>Respaldos</h3>
@@ -1451,6 +1463,9 @@ document.addEventListener('click', async (e) => {
   switch (acc) {
     case 'cerrar-modal': cerrarModal(); break;
     case 'confirmar-si': { const fn = alCerrarModal; alCerrarModal = null; cerrarModal(); fn?.(true); break; }
+    case 'cambiar-servidor':
+      if (enApp()) window.ElAmiguitoApp.cambiarServidor();
+      break;
     case 'pantalla-completa':
       try {
         if (document.fullscreenElement) await document.exitFullscreen();

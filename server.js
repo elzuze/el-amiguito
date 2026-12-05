@@ -691,7 +691,7 @@ ruta('PUT', '/api/tiempos', DUENO, (b) => {
 const TIPOS = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon',
-  '.json': 'application/json', '.webmanifest': 'application/manifest+json',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive',
 };
 
 function archivoEstatico(req, res, url) {
@@ -708,6 +708,7 @@ function archivoEstatico(req, res, url) {
     res.writeHead(200, {
       'Content-Type': TIPOS[ext] || 'application/octet-stream',
       'Cache-Control': ext === '.webp' ? 'public, max-age=86400' : 'no-cache',
+      ...(ext === '.apk' ? { 'Content-Disposition': 'attachment; filename="el-amiguito.apk"' } : {}),
     });
     res.end(datos);
   });

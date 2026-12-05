@@ -14,3 +14,8 @@ entrega/
 # configuración local
 .claude/settings.local.json
 node_modules/
+
+# compilación de la app Android
+android/build/
+*.idsig
+*.jks

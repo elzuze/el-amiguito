@@ -11,7 +11,9 @@
 
 Si se instaló con **instalar.bat**, el servidor se enciende solo al prender la computadora, y si falla se vuelve a encender.
 
-Consejo: en la tablet, abre la dirección en Chrome y elige "Agregar a pantalla de inicio". El botón de pantalla completa de la app (arriba, junto a "Salir") la pone en pantalla completa. La dirección exacta aparece en Seguridad.
+**App Android:** en la tablet, abre en Chrome `http://192.168.x.x:3000/el-amiguito.apk` e instálala. Se conecta sola al servidor del local. En iPhone, usa Safari y elige "Agregar a inicio".
+
+Sin la app: en la tablet, abre la dirección en Chrome y elige "Agregar a pantalla de inicio". El botón de pantalla completa de la app (arriba, junto a "Salir") la pone en pantalla completa. La dirección exacta aparece en Seguridad.
 
 ## Primer uso
 1. La primera vez, la app pide crear la **cuenta del dueño** (nombre, apellido y contraseña).
@@ -31,6 +33,9 @@ Consejo: en la tablet, abre la dirección en Chrome y elige "Agregar a pantalla 
 - Amarillo suave: está esperando su plato. Se va poniendo rojo a medida que pasa el tiempo (a los 25 minutos ya está rojo).
 - Verde: el plato ya fue entregado.
 - Color normal: mesa libre o cuenta ya pagada.
+
+## App Android (para desarrolladores)
+El código está en `android/`: una sola pantalla en Java que abre el sistema del local a pantalla completa y lo busca sola en el WiFi. Para compilar, ejecuta **compilar-apk.bat**. Usa el JDK 17 y el Android SDK de `%LOCALAPPDATA%\ElAmiguito-build`, sin Android Studio. El resultado queda en `public/el-amiguito.apk`, y el servidor lo ofrece para descargar.
 
 ## Mesas
 En Mesas → **Agregar mesa**, escribe el número que quieras (también puedes usar uno que eliminaste antes). Solo se puede eliminar una mesa libre, y la app siempre pide confirmar.
