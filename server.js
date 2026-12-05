@@ -367,6 +367,9 @@ ruta('POST', '/api/entrar', null, (b, p, u, token, req) => {
   const t = db.prepare('SELECT * FROM trabajadores WHERE nombre_clave = ? AND activo = 1').get(clave);
   if (!t) { fallo(clave, ip); throw new ErrorApi(401, 'No encontramos ese nombre. Pídele al dueño que te registre.'); }
   const nombre = descifrar(t.nombre);
+  if (t.clave_hash && b.registrar) {
+    throw new ErrorApi(409, 'Ya tienes tu contraseña creada. Entra con ella aquí.', { yaRegistrado: true });
+  }
   if (!t.clave_hash) {
     // primera vez: el trabajador crea su contraseña con el código de activación que le da el dueño
     if (b.confirmar == null) throw new ErrorApi(409, 'Es tu primera vez: escribe tu código de activación y crea tu contraseña', { primeraVez: true, nombre });

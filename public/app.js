@@ -370,19 +370,28 @@ function pantallaEntrada(modo, mensaje = '', nombre = '') {
     configurar: { h: 'Bienvenido', p: 'Primero crea la cuenta del dueño. Después podrás registrar a tu personal.', boton: 'Crear cuenta del dueño' },
     entrar: { h: 'Inicia tu turno', p: `Escribe tu nombre con apellido y tu contraseña. La sesión queda abierta hasta las ${S.turno.fin}.`, boton: 'Entrar' },
     primera: { h: `Hola, ${nombre.split(' ')[0]}`, p: 'Es tu primera vez. Escribe el código de activación que te dio el dueño y crea tu contraseña personal: solo tú la sabrás.', boton: 'Activar y entrar' },
+    registrar: { h: 'Registrarme', p: 'Escribe tu nombre como te registró el dueño, el código de activación que te dio y crea tu contraseña.', boton: 'Crear mi contraseña y entrar' },
   }[modo];
+  const pestañas = modo === 'entrar' || modo === 'registrar';
+  const conNombre = modo !== 'primera';
+  const conCodigo = modo === 'primera' || modo === 'registrar';
   $('#app').innerHTML = `
     <div class="entrada-pantalla">
       <div class="entrada-caja">
         <img class="entrada-logo" src="img/logo.webp" alt="Restaurante El Amiguito" width="1000" height="489">
         <form id="form-entrada" class="placa entrada-form" autocomplete="on" novalidate>
+          ${pestañas ? `<div class="pestanas-entrada" role="tablist" aria-label="Tipo de entrada">
+            <button type="button" role="tab" aria-selected="${modo === 'entrar'}" data-accion="modo-entrada" data-modo="entrar">Ya estoy registrado</button>
+            <button type="button" role="tab" aria-selected="${modo === 'registrar'}" data-accion="modo-entrada" data-modo="registrar">Registrarme</button>
+          </div>` : ''}
           <h1 class="split animar">${letras(t.h)}</h1>
           <p>${esc(t.p)}</p>
           ${mensaje ? `<div class="mensaje ${modo === 'primera' ? 'info' : 'error'}" role="alert">${esc(mensaje)}</div>` : ''}
-          ${modo !== 'primera' ? `<label class="campo">Nombre y apellido
+          ${conNombre ? `<label class="campo">Nombre y apellido
             <input name="nombre" autocomplete="name" required maxlength="80" placeholder="Ej.: Rosa Quispe" value="${esc(nombre)}" autofocus></label>` : `<input type="hidden" name="nombre" value="${esc(nombre)}">`}
-          ${modo === 'primera' ? `<label class="campo">Código de activación
-            <input name="codigo" class="entrada-codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required placeholder="000 000" autofocus></label>` : ''}
+          ${conCodigo ? `<label class="campo">Código de activación
+            <input name="codigo" class="entrada-codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required placeholder="000 000" ${modo === 'primera' ? 'autofocus' : ''}>
+            ${modo === 'registrar' ? '<small class="campo-ayuda">Te lo da el dueño cuando te agrega en Personal.</small>' : ''}</label>` : ''}
           <label class="campo">${modo === 'entrar' ? 'Contraseña' : 'Nueva contraseña'}
             <input name="clave" type="password" required minlength="${modo === 'entrar' ? 1 : 6}" autocomplete="${modo === 'entrar' ? 'current-password' : 'new-password'}">
             ${modo !== 'entrar' ? '<small class="campo-ayuda">Mínimo 6 caracteres.</small>' : ''}</label>
@@ -403,7 +412,8 @@ async function enviarEntrada(f) {
   const boton = f.querySelector('[type=submit]');
   const cuerpo = { nombre: fd.get('nombre'), clave: fd.get('clave') };
   if (modoEntrada.modo !== 'entrar') cuerpo.confirmar = fd.get('confirmar');
-  if (modoEntrada.modo === 'primera') cuerpo.codigo = fd.get('codigo');
+  if (modoEntrada.modo === 'primera' || modoEntrada.modo === 'registrar') cuerpo.codigo = fd.get('codigo');
+  if (modoEntrada.modo === 'registrar') cuerpo.registrar = true;
   boton.disabled = true;
   try {
     const url = modoEntrada.modo === 'configurar' ? '/api/configurar' : '/api/entrar';
@@ -413,7 +423,8 @@ async function enviarEntrada(f) {
     montarApp();
   } catch (e) {
     boton.disabled = false;
-    if (e.datos?.primeraVez) return pantallaEntrada('primera', modoEntrada.modo === 'primera' ? e.message : '', e.datos.nombre);
+    if (e.datos?.yaRegistrado) return pantallaEntrada('entrar', e.message, cuerpo.nombre);
+    if (e.datos?.primeraVez && modoEntrada.modo !== 'registrar') return pantallaEntrada('primera', modoEntrada.modo === 'primera' ? e.message : '', e.datos.nombre);
     pantallaEntrada(modoEntrada.modo, e.message, cuerpo.nombre || modoEntrada.nombre);
   }
 }
@@ -1512,6 +1523,11 @@ document.addEventListener('click', async (e) => {
       }
       break;
     case 'volver-entrada': pantallaEntrada('entrar'); break;
+    case 'modo-entrada': {
+      const nombreEscrito = $('#form-entrada [name=nombre]')?.value || '';
+      if (el.dataset.modo !== modoEntrada.modo) pantallaEntrada(el.dataset.modo, '', nombreEscrito);
+      break;
+    }
 
     // mozo
     case 'abrir-mesa': S.mesaSel = id; S.hojaAbierta = false; S.animarTitulo = true; render(); window.scrollTo({ top: 0 }); break;

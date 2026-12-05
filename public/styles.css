@@ -125,6 +125,10 @@ img { display: block; max-width: 100%; }
 .placa { background: var(--papel); border-radius: var(--radio); box-shadow: var(--placa); }
 .entrada-form { width: 100%; padding: 24px 22px; display: flex; flex-direction: column; gap: 14px; animation: subir-suave 1.4s var(--lento) .3s both; }
 .entrada-form h1 { font-size: 36px; text-align: center; }
+.pestanas-entrada { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 8px; background: rgba(120, 80, 40, .1); }
+.pestanas-entrada button { min-height: 44px; border: 0; border-radius: 6px; background: transparent; color: var(--tinta-2); font: inherit; font-weight: 600; font-size: 15px; cursor: pointer; transition: background-color .2s, color .2s, box-shadow .2s; }
+.pestanas-entrada button[aria-selected="true"] { background: var(--papel); color: var(--rojo-osc); box-shadow: 0 1px 4px rgba(60, 30, 10, .18); }
+.pestanas-entrada button:focus-visible { outline: 3px solid var(--rojo); outline-offset: 2px; }
 .entrada-form p { margin: 0; text-align: center; color: var(--tinta-2); }
 .mensaje { padding: 10px 14px; border-radius: 6px; font-weight: 500; font-size: 15px; }
 .mensaje.error { background: var(--rojo-claro); color: var(--rojo-osc); }
