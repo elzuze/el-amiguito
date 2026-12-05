@@ -1,0 +1,216 @@
+// Base de datos SQLite (incluida en Node.js, sin instalar nada extra)
+const { DatabaseSync } = require('node:sqlite');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const carpeta = path.join(__dirname, 'datos');
+fs.mkdirSync(carpeta, { recursive: true });
+
+const db = new DatabaseSync(path.join(carpeta, 'restaurante.db'));
+db.exec('PRAGMA foreign_keys = ON;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS config (
+  clave TEXT PRIMARY KEY,
+  valor TEXT NOT NULL
+);
+
+-- Personal del restaurante. cargo: dueno | mozo | cocina | caja
+CREATE TABLE IF NOT EXISTS trabajadores (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  nombre       TEXT NOT NULL,
+  nombre_clave TEXT NOT NULL UNIQUE,         -- nombre sin tildes ni mayúsculas, para iniciar sesión
+  cargo        TEXT NOT NULL CHECK (cargo IN ('dueno','mozo','cocina','caja')),
+  sal          TEXT,                         -- NULL = aún no crea su contraseña
+  clave_hash   TEXT,
+  activo       INTEGER NOT NULL DEFAULT 1,
+  creado_en    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sesiones (
+  token          TEXT PRIMARY KEY,
+  trabajador_id  INTEGER NOT NULL REFERENCES trabajadores(id) ON DELETE CASCADE,
+  creada_en      INTEGER NOT NULL,
+  expira_en      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS categorias (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  nombre   TEXT NOT NULL,
+  orden    INTEGER NOT NULL DEFAULT 0,
+  es_ninos INTEGER NOT NULL DEFAULT 0
+);
+
+-- Precios en pesos chilenos (enteros, sin decimales)
+CREATE TABLE IF NOT EXISTS platos (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  categoria_id INTEGER NOT NULL REFERENCES categorias(id),
+  nombre       TEXT NOT NULL,
+  descripcion  TEXT NOT NULL DEFAULT '',
+  precio       INTEGER NOT NULL CHECK (precio >= 0),
+  alergenos    TEXT NOT NULL DEFAULT '[]',
+  disponible   INTEGER NOT NULL DEFAULT 1,
+  activo       INTEGER NOT NULL DEFAULT 1,
+  creado_en    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mesas (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  numero  INTEGER NOT NULL UNIQUE,
+  activa  INTEGER NOT NULL DEFAULT 1
+);
+
+-- Una cuenta = una visita de clientes a una mesa (se abre con el primer pedido y se cierra al cobrar)
+CREATE TABLE IF NOT EXISTS cuentas (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  mesa_id     INTEGER NOT NULL REFERENCES mesas(id),
+  estado      TEXT NOT NULL DEFAULT 'abierta' CHECK (estado IN ('abierta','pagada')),
+  abierta_en  INTEGER NOT NULL,
+  pagada_en   INTEGER,
+  total       INTEGER,
+  metodo_pago TEXT CHECK (metodo_pago IN ('efectivo','tarjeta')),
+  recibido    INTEGER,
+  cajero      TEXT
+);
+
+-- Un pedido = un boleto que viaja del mozo a cocina
+CREATE TABLE IF NOT EXISTS pedidos (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  cuenta_id   INTEGER NOT NULL REFERENCES cuentas(id),
+  mesa_id     INTEGER NOT NULL REFERENCES mesas(id),
+  mozo_id     INTEGER REFERENCES trabajadores(id),
+  mozo        TEXT NOT NULL DEFAULT '',
+  nota        TEXT NOT NULL DEFAULT '',
+  estado      TEXT NOT NULL DEFAULT 'pendiente'
+              CHECK (estado IN ('pendiente','preparando','listo','servido','cancelado')),
+  creado_en   INTEGER NOT NULL,
+  tomado_en   INTEGER,
+  listo_en    INTEGER,
+  servido_en  INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS pedido_items (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  pedido_id   INTEGER NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
+  plato_id    INTEGER NOT NULL REFERENCES platos(id),
+  nombre      TEXT NOT NULL,
+  precio      INTEGER NOT NULL,
+  cantidad    INTEGER NOT NULL CHECK (cantidad > 0),
+  excepciones TEXT NOT NULL DEFAULT '[]',
+  nota        TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_pedidos_estado ON pedidos(estado, creado_en);
+CREATE INDEX IF NOT EXISTS idx_pedidos_cuenta ON pedidos(cuenta_id);
+CREATE INDEX IF NOT EXISTS idx_cuentas_mesa ON cuentas(mesa_id, estado);
+CREATE INDEX IF NOT EXISTS idx_cuentas_pagada ON cuentas(estado, pagada_en);
+CREATE INDEX IF NOT EXISTS idx_sesiones_exp ON sesiones(expira_en);
+`);
+
+// Datos iniciales (solo la primera vez)
+if (!db.prepare('SELECT COUNT(*) AS n FROM categorias').get().n) {
+  const insCat = db.prepare('INSERT INTO categorias (nombre, orden, es_ninos) VALUES (?,?,?)');
+  const fondo = insCat.run('Platos', 1, 0).lastInsertRowid;
+  insCat.run('Menú niños', 2, 1);
+  insCat.run('Bebidas', 3, 0);
+
+  db.prepare(`INSERT INTO platos (categoria_id, nombre, descripcion, precio, alergenos, creado_en)
+              VALUES (?,?,?,?,?,?)`)
+    .run(fondo, 'Ceviche mixto', 'Pescado y mariscos frescos en leche de tigre, camote y choclo.',
+         12990, JSON.stringify(['pescado', 'mariscos', 'picante']), Date.now());
+
+  const insMesa = db.prepare('INSERT INTO mesas (numero) VALUES (?)');
+  for (let n = 1; n <= 12; n++) insMesa.run(n);
+}
+const insConfig = db.prepare('INSERT OR IGNORE INTO config (clave, valor) VALUES (?, ?)');
+insConfig.run('turno_inicio', '10:00');
+insConfig.run('turno_fin', '20:00');
+
+function transaccion(fn) {
+  db.exec('BEGIN');
+  try {
+    const r = fn();
+    db.exec('COMMIT');
+    return r;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+const leerConfig = (clave) => db.prepare('SELECT valor FROM config WHERE clave = ?').get(clave)?.valor;
+const guardarConfig = (clave, valor) =>
+  db.prepare('INSERT INTO config (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor').run(clave, valor);
+
+// ---------- protección de datos personales ----------
+const crypto = require('node:crypto');
+const cif = require('./cifrado');
+
+db.exec('PRAGMA secure_delete = ON;'); // lo borrado se sobrescribe con ceros, no queda legible en el archivo
+if (!db.prepare('PRAGMA table_info(trabajadores)').all().some((c) => c.name === 'codigo')) {
+  db.exec('ALTER TABLE trabajadores ADD COLUMN codigo TEXT'); // código de activación (cifrado) para la primera entrada
+}
+cif.cargarLlave(!!db.prepare(`SELECT 1 FROM trabajadores WHERE nombre LIKE 'c1:%' LIMIT 1`).get());
+
+const generarCodigo = () => String(crypto.randomInt(100000, 1000000));
+
+// pasa a cifrado los datos que aún estén legibles (bases creadas antes de esta versión)
+function migrarCifrado() {
+  let cambios = 0;
+  transaccion(() => {
+    for (const t of db.prepare(`SELECT id, nombre, activo FROM trabajadores WHERE nombre NOT LIKE 'c1:%'`).all()) {
+      db.prepare('UPDATE trabajadores SET nombre = ?, nombre_clave = ? WHERE id = ?')
+        .run(cif.cifrar(t.nombre), cif.indiceNombre(t.nombre) + (t.activo ? '' : `#${t.id}`), t.id);
+      cambios++;
+    }
+    for (const p of db.prepare(`SELECT id, mozo FROM pedidos WHERE mozo <> '' AND mozo NOT LIKE 'c1:%'`).all()) {
+      db.prepare('UPDATE pedidos SET mozo = ? WHERE id = ?').run(cif.cifrar(p.mozo), p.id);
+      cambios++;
+    }
+    for (const c of db.prepare(`SELECT id, cajero FROM cuentas WHERE cajero IS NOT NULL AND cajero <> '' AND cajero NOT LIKE 'c1:%'`).all()) {
+      db.prepare('UPDATE cuentas SET cajero = ? WHERE id = ?').run(cif.cifrar(c.cajero), c.id);
+      cambios++;
+    }
+    for (const s of db.prepare('SELECT token FROM sesiones WHERE length(token) <> 64').all()) {
+      db.prepare('UPDATE sesiones SET token = ? WHERE token = ?').run(cif.hashToken(s.token), s.token);
+      cambios++;
+    }
+    for (const t of db.prepare('SELECT id FROM trabajadores WHERE clave_hash IS NULL AND codigo IS NULL AND activo = 1').all()) {
+      db.prepare('UPDATE trabajadores SET codigo = ? WHERE id = ?').run(cif.cifrar(generarCodigo()), t.id);
+    }
+  });
+  if (cambios) db.exec('VACUUM'); // reescribe el archivo para que no queden restos legibles
+  return cambios;
+}
+migrarCifrado();
+
+// ---------- respaldo diario automático ----------
+// Una copia por día en datos/respaldos (ya cifrada, igual que la base). Se guardan las últimas 30.
+const CARPETA_RESPALDOS = path.join(carpeta, 'respaldos');
+const MAX_RESPALDOS = 30;
+const fechaLocal = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function listaRespaldos() {
+  try { return fs.readdirSync(CARPETA_RESPALDOS).filter((f) => /^restaurante-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort(); }
+  catch { return []; }
+}
+function respaldar() {
+  try {
+    fs.mkdirSync(CARPETA_RESPALDOS, { recursive: true });
+    const destino = path.join(CARPETA_RESPALDOS, `restaurante-${fechaLocal()}.db`);
+    if (fs.existsSync(destino)) return false;
+    db.exec(`VACUUM INTO '${destino.replace(/'/g, "''")}'`); // copia consistente aunque la app esté en uso
+    const todos = listaRespaldos();
+    for (const viejo of todos.slice(0, Math.max(0, todos.length - MAX_RESPALDOS))) fs.rmSync(path.join(CARPETA_RESPALDOS, viejo), { force: true });
+    return true;
+  } catch (e) {
+    console.error('  No se pudo crear el respaldo diario:', e.message);
+    return false;
+  }
+}
+function estadoRespaldos() {
+  const lista = listaRespaldos();
+  return { cantidad: lista.length, ultimo: lista.length ? lista[lista.length - 1].slice(12, 22) : null, carpeta: CARPETA_RESPALDOS };
+}
+
+module.exports = { db, transaccion, leerConfig, guardarConfig, generarCodigo, respaldar, estadoRespaldos };

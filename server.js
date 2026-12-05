@@ -1,0 +1,806 @@
+// Servidor del restaurante: API + sesiones por turno + tiempo real (Server-Sent Events) + archivos de la app
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+let base;
+try {
+  base = require('./db');
+} catch (e) {
+  // falta la llave, la base está dañada, etc.: no reintentar en bucle (código 3 lo entiende iniciar.bat)
+  console.error(`\n  No se pudo abrir la base de datos.\n  ${e.message}\n`);
+  process.exit(3);
+}
+const { db, transaccion, leerConfig, guardarConfig, generarCodigo, respaldar, estadoRespaldos } = base;
+const { cifrar, descifrar, normalizarNombre, indiceNombre, hashToken } = require('./cifrado');
+
+const PUERTO = Number(process.env.PORT) || 3000;
+const PUBLICO = path.join(__dirname, 'public');
+
+const ALERGENOS = ['pescado', 'mariscos', 'mani', 'gluten', 'lacteos', 'huevo', 'picante'];
+const EXCEPCIONES = [
+  'alergia_mariscos', 'alergia_pescado', 'alergia_mani', 'sin_gluten',
+  'sin_lacteos', 'sin_huevo', 'sin_picante', 'sin_cebolla', 'vegetariano',
+];
+const CARGOS = ['dueno', 'mozo', 'cocina', 'caja'];
+const METODOS = ['efectivo', 'tarjeta'];
+
+// ---------- tiempo real ----------
+const clientes = new Set();
+function avisar(tipo, datos = {}) {
+  const msg = `event: cambio\ndata: ${JSON.stringify({ tipo, ...datos })}\n\n`;
+  for (const c of clientes) c.res.write(msg);
+}
+setInterval(() => {
+  const ahora = Date.now();
+  for (const c of clientes) {
+    if (c.expira <= ahora) { c.res.write('event: sesion\ndata: {"tipo":"expirada"}\n\n'); c.res.end(); clientes.delete(c); }
+    else c.res.write(': ping\n\n');
+  }
+}, 25000);
+
+// ---------- utilidades ----------
+class ErrorApi extends Error {
+  constructor(status, mensaje, extra) { super(mensaje); this.status = status; this.extra = extra; }
+}
+const texto = (v, max = 300) => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, max);
+const entero = (v) => {
+  const n = Number(v);
+  if (!Number.isInteger(n)) throw new ErrorApi(400, 'Número inválido');
+  return n;
+};
+const lista = (v, permitidos) =>
+  Array.isArray(v) ? [...new Set(v.filter((x) => permitidos.includes(x)))] : [];
+// el nombre se busca por su índice ciego (HMAC), nunca por el nombre legible
+const claveNombre = (s) => (normalizarNombre(s) ? indiceNombre(s) : '');
+const inicioDelDia = (d = new Date()) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
+
+function leerCuerpo(req) {
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers['content-length'] || 0) > 64 * 1024) {
+      req.resume(); // descarta el cuerpo sin guardarlo
+      return reject(new ErrorApi(413, 'Demasiado grande'));
+    }
+    const trozos = [];
+    let largo = 0;
+    req.on('data', (c) => {
+      trozos.push(c);
+      largo += c.length;
+      if (largo > 64 * 1024) { reject(new ErrorApi(413, 'Demasiado grande')); req.destroy(); }
+    });
+    req.on('end', () => {
+      const datos = Buffer.concat(trozos).toString('utf8');
+      if (!datos) return resolve({});
+      try { resolve(JSON.parse(datos)); } catch { reject(new ErrorApi(400, 'JSON inválido')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+const CABECERAS_SEGURIDAD = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    + "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+    + "form-action 'self'; object-src 'none'",
+};
+
+function enviar(res, status, cuerpo) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(cuerpo));
+}
+
+// ---------- contraseñas y sesiones ----------
+function hashClave(clave, sal) {
+  return crypto.scryptSync(String(clave), sal, 64).toString('hex');
+}
+function claveCorrecta(t, clave) {
+  if (!t.sal || !t.clave_hash) return false;
+  const a = Buffer.from(hashClave(clave, t.sal), 'hex');
+  const b = Buffer.from(t.clave_hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function fijarClave(id, clave) {
+  const sal = crypto.randomBytes(16).toString('hex');
+  db.prepare('UPDATE trabajadores SET sal = ?, clave_hash = ? WHERE id = ?').run(sal, hashClave(clave, sal), id);
+}
+function validarNuevaClave(clave, confirmar) {
+  const c = String(clave || '');
+  if (c.length < 6) throw new ErrorApi(400, 'La contraseña debe tener al menos 6 caracteres');
+  if (c.length > 200) throw new ErrorApi(400, 'La contraseña es demasiado larga');
+  if (/^(.)\1+$/.test(c) || ['123456', '1234567', '12345678', '654321', 'qwerty', 'password', 'contraseña'].includes(c.toLowerCase())) {
+    throw new ErrorApi(400, 'Esa contraseña es muy fácil de adivinar. Usa una más difícil.');
+  }
+  if (clave !== confirmar) throw new ErrorApi(400, 'Las contraseñas no coinciden');
+}
+
+// La sesión dura hasta el fin del turno de hoy. Si ya pasó el fin del turno, hasta la medianoche.
+function finDeSesion() {
+  const ahora = new Date();
+  const [h, m] = (leerConfig('turno_fin') || '20:00').split(':').map(Number);
+  const fin = new Date(ahora); fin.setHours(h, m, 0, 0);
+  if (ahora < fin) return fin.getTime();
+  const medianoche = new Date(ahora); medianoche.setHours(23, 59, 59, 999);
+  return medianoche.getTime();
+}
+function crearSesion(trabajador) {
+  const token = crypto.randomBytes(24).toString('hex');
+  const expira = finDeSesion();
+  db.prepare('DELETE FROM sesiones WHERE expira_en < ?').run(Date.now());
+  db.prepare('INSERT INTO sesiones (token, trabajador_id, creada_en, expira_en) VALUES (?,?,?,?)').run(hashToken(token), trabajador.id, Date.now(), expira);
+  return { token, expira_en: expira, usuario: publico(trabajador) };
+}
+const publico = (t) => ({ id: t.id, nombre: descifrar(t.nombre), cargo: t.cargo });
+
+function usuarioDeToken(token) {
+  if (!token || token.length > 200) return null;
+  const fila = db.prepare(`SELECT t.*, s.expira_en FROM sesiones s JOIN trabajadores t ON t.id = s.trabajador_id
+                           WHERE s.token = ? AND s.expira_en > ? AND t.activo = 1`).get(hashToken(token), Date.now());
+  return fila ? { ...fila, nombre: descifrar(fila.nombre) } : null;
+}
+
+// freno a contraseñas adivinadas: 5 fallos bloquean ese nombre (1 min, luego 2, 4… hasta 30 min)
+// y 20 fallos desde un mismo dispositivo lo bloquean 15 min
+const intentos = new Map();
+const espera = (hasta) => {
+  const s = Math.ceil((hasta - Date.now()) / 1000);
+  return s > 90 ? `${Math.ceil(s / 60)} minutos` : `${s} segundos`;
+};
+function revisarIntentos(...claves) {
+  for (const clave of claves) {
+    const i = intentos.get(clave);
+    if (i && i.hasta > Date.now()) throw new ErrorApi(429, `Demasiados intentos. Espera ${espera(i.hasta)}.`);
+  }
+}
+function fallo(clave, ip) {
+  const i = intentos.get(clave) || { n: 0, hasta: 0, bloqueos: 0 };
+  i.n += 1;
+  if (i.n >= 5) { i.hasta = Date.now() + Math.min(30, 2 ** i.bloqueos) * 60000; i.n = 0; i.bloqueos += 1; }
+  intentos.set(clave, i);
+  if (ip) {
+    const d = intentos.get(ip) || { n: 0, hasta: 0 };
+    d.n += 1;
+    if (d.n >= 20) { d.hasta = Date.now() + 15 * 60000; d.n = 0; }
+    intentos.set(ip, d);
+  }
+}
+setInterval(() => { const a = Date.now(); for (const [k, v] of intentos) if (v.hasta < a - 3600000) intentos.delete(k); }, 600000).unref();
+
+// ---------- consultas ----------
+const filaPlato = (p) => ({ ...p, alergenos: JSON.parse(p.alergenos), disponible: !!p.disponible });
+
+function itemsDe(pedidoIds) {
+  if (!pedidoIds.length) return {};
+  const marcas = pedidoIds.map(() => '?').join(',');
+  const filas = db.prepare(`SELECT * FROM pedido_items WHERE pedido_id IN (${marcas}) ORDER BY id`).all(...pedidoIds);
+  const porPedido = {};
+  for (const f of filas) (porPedido[f.pedido_id] ||= []).push({ ...f, excepciones: JSON.parse(f.excepciones) });
+  return porPedido;
+}
+function conItems(pedidos) {
+  const items = itemsDe(pedidos.map((p) => p.id));
+  return pedidos.map((p) => ({ ...p, mozo: descifrar(p.mozo), items: items[p.id] || [] }));
+}
+
+const TIEMPOS_DEF = { cocina: 15, mozo: 3 };
+function tiempos() {
+  const n = (k) => { const v = Number(leerConfig(`tiempo_${k}`)); return Number.isInteger(v) && v > 0 ? v : TIEMPOS_DEF[k]; };
+  return { cocina: n('cocina'), mozo: n('mozo') };
+}
+
+function estadoGeneral() {
+  const categorias = db.prepare('SELECT * FROM categorias ORDER BY orden, id').all();
+  const platos = db.prepare('SELECT * FROM platos WHERE activo = 1 ORDER BY nombre').all().map(filaPlato);
+  const mesas = db.prepare(`
+    SELECT m.id, m.numero, c.id AS cuenta_id, c.abierta_en,
+      (SELECT COALESCE(SUM(i.precio * i.cantidad), 0) FROM pedidos p JOIN pedido_items i ON i.pedido_id = p.id
+        WHERE p.cuenta_id = c.id AND p.estado <> 'cancelado') AS total,
+      (SELECT COUNT(*) FROM pedidos p WHERE p.cuenta_id = c.id AND p.estado = 'listo') AS listos,
+      (SELECT COUNT(*) FROM pedidos p WHERE p.cuenta_id = c.id AND p.estado IN ('listo','servido')) AS entregados,
+      (SELECT MIN(p.creado_en) FROM pedidos p WHERE p.cuenta_id = c.id AND p.estado IN ('pendiente','preparando')) AS espera_desde
+    FROM mesas m
+    LEFT JOIN cuentas c ON c.mesa_id = m.id AND c.estado = 'abierta'
+    WHERE m.activa = 1
+    ORDER BY m.numero`).all();
+  const activos = conItems(db.prepare(`
+    SELECT p.*, m.numero AS mesa FROM pedidos p JOIN mesas m ON m.id = p.mesa_id
+    WHERE p.estado IN ('pendiente','preparando','listo')
+    ORDER BY p.creado_en, p.id`).all());
+  return { categorias, platos, mesas, pedidos: activos, alergenos: ALERGENOS, excepciones: EXCEPCIONES, tiempos: tiempos(), ahora: Date.now() };
+}
+
+function detalleCuenta(cuenta) {
+  const pedidos = conItems(db.prepare(`SELECT * FROM pedidos WHERE cuenta_id = ? AND estado <> 'cancelado' ORDER BY creado_en`).all(cuenta.id));
+  const total = pedidos.reduce((s, p) => s + p.items.reduce((t, i) => t + i.precio * i.cantidad, 0), 0);
+  const pendientes = pedidos.filter((p) => p.estado !== 'servido').length;
+  const espera = pedidos.filter((p) => ['pendiente', 'preparando'].includes(p.estado)).map((p) => p.creado_en);
+  return { ...cuenta, pedidos, total, pendientes, espera_desde: espera.length ? Math.min(...espera) : null,
+           entregados: pedidos.filter((p) => ['listo', 'servido'].includes(p.estado)).length };
+}
+function cuentasAbiertas() {
+  return db.prepare(`SELECT c.*, m.numero AS mesa FROM cuentas c JOIN mesas m ON m.id = c.mesa_id
+                     WHERE c.estado = 'abierta' ORDER BY m.numero`).all().map(detalleCuenta);
+}
+
+function pagadasEntre(desde, hasta) {
+  return db.prepare(`SELECT c.*, m.numero AS mesa FROM cuentas c JOIN mesas m ON m.id = c.mesa_id
+                     WHERE c.estado = 'pagada' AND c.pagada_en >= ? AND c.pagada_en < ? ORDER BY c.pagada_en DESC`).all(desde, hasta)
+    .map((c) => ({ ...c, cajero: descifrar(c.cajero) }));
+}
+function resumenPagadas(pagadas) {
+  const porMetodo = { efectivo: 0, tarjeta: 0 };
+  let total = 0;
+  for (const c of pagadas) { porMetodo[c.metodo_pago] = (porMetodo[c.metodo_pago] || 0) + c.total; total += c.total; }
+  return { total, porMetodo, cuentas: pagadas.length };
+}
+function ventasDeHoy() {
+  const pagadas = pagadasEntre(inicioDelDia(), Date.now() + 1);
+  return { ...resumenPagadas(pagadas), pagadas };
+}
+
+function ingresos() {
+  const hoy = inicioDelDia();
+  const pagadas = pagadasEntre(hoy, Date.now() + 1);
+  const r = resumenPagadas(pagadas);
+  const porHora = Array.from({ length: 24 }, () => 0);
+  for (const c of pagadas) porHora[new Date(c.pagada_en).getHours()] += c.total;
+  const platosTop = db.prepare(`
+    SELECT i.nombre, SUM(i.cantidad) AS cantidad, SUM(i.cantidad * i.precio) AS monto
+    FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id JOIN cuentas c ON c.id = p.cuenta_id
+    WHERE c.estado = 'pagada' AND c.pagada_en >= ? AND p.estado <> 'cancelado'
+    GROUP BY i.nombre ORDER BY monto DESC LIMIT 8`).all(hoy);
+  const dias = [];
+  for (let k = 6; k >= 0; k--) {
+    const d = new Date(hoy); d.setDate(d.getDate() - k);
+    const desde = d.getTime();
+    const hasta = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+    dias.push({ dia: desde, total: resumenPagadas(pagadasEntre(desde, hasta)).total });
+  }
+  const abiertas = cuentasAbiertas();
+  const porMozo = db.prepare(`
+    SELECT p.mozo_id, MAX(p.mozo) AS nombre, SUM(i.cantidad * i.precio) AS monto, COUNT(DISTINCT p.cuenta_id) AS mesas
+    FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id JOIN cuentas c ON c.id = p.cuenta_id
+    WHERE c.estado = 'pagada' AND c.pagada_en >= ? AND p.estado <> 'cancelado'
+    GROUP BY p.mozo_id ORDER BY monto DESC`).all(hoy).map((x) => ({ ...x, nombre: descifrar(x.nombre) }));
+  const prom = (sql) => { const v = db.prepare(sql).get(hoy).m; return v == null ? null : Math.round(v / 60000 * 10) / 10; };
+  const tiemposHoy = {
+    cocina: prom(`SELECT AVG(listo_en - creado_en) AS m FROM pedidos WHERE listo_en IS NOT NULL AND creado_en >= ?`),
+    mozo: prom(`SELECT AVG(servido_en - listo_en) AS m FROM pedidos WHERE servido_en IS NOT NULL AND listo_en IS NOT NULL AND creado_en >= ?`),
+    meta: tiempos(),
+  };
+  return {
+    ...r,
+    tiemposHoy,
+    promedio: r.cuentas ? Math.round(r.total / r.cuentas) : 0,
+    porHora, platosTop, dias, porMozo,
+    enCurso: { mesas: abiertas.length, total: abiertas.reduce((s, c) => s + c.total, 0) },
+    pagadas: pagadas.slice(0, 30),
+  };
+}
+
+function pedidoPorId(id) {
+  const p = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(id);
+  if (!p) throw new ErrorApi(404, 'Pedido no encontrado');
+  return p;
+}
+function cambiarEstado(id, desde, hacia, campoTiempo) {
+  const p = pedidoPorId(id);
+  if (!desde.includes(p.estado)) throw new ErrorApi(409, `El pedido ya está "${p.estado}"`);
+  if (campoTiempo) db.prepare(`UPDATE pedidos SET estado = ?, ${campoTiempo} = ? WHERE id = ?`).run(hacia, Date.now(), id);
+  else db.prepare('UPDATE pedidos SET estado = ? WHERE id = ?').run(hacia, id);
+  return p;
+}
+
+function validarPlato(b) {
+  const nombre = texto(b.nombre, 80);
+  if (!nombre) throw new ErrorApi(400, 'El plato necesita un nombre');
+  const precio = Math.round(Number(b.precio));
+  if (!Number.isFinite(precio) || precio < 0) throw new ErrorApi(400, 'Precio inválido');
+  const categoria_id = entero(b.categoria_id);
+  if (!db.prepare('SELECT 1 FROM categorias WHERE id = ?').get(categoria_id)) throw new ErrorApi(400, 'Sección inválida');
+  return {
+    nombre, precio, categoria_id,
+    descripcion: texto(b.descripcion, 240),
+    alergenos: JSON.stringify(lista(b.alergenos, ALERGENOS)),
+    disponible: b.disponible === false ? 0 : 1,
+  };
+}
+
+function validarHora(v) {
+  const s = String(v || '');
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) throw new ErrorApi(400, 'Hora inválida (usa HH:MM)');
+  return s;
+}
+
+const hayDueno = () => !!db.prepare(`SELECT 1 FROM trabajadores WHERE cargo = 'dueno' AND activo = 1`).get();
+
+// ---------- rutas ----------
+// roles: null = público; [] = cualquier usuario con sesión; ['mozo', ...] = solo esos cargos (el dueño puede todo)
+const rutas = [];
+const ruta = (metodo, patron, roles, fn) => rutas.push({ metodo, patron: new RegExp(`^${patron}$`), roles, fn });
+const TODOS = [];
+const DUENO = ['dueno'];
+
+ruta('GET', '/api/inicio', null, () => ({
+  necesitaDueno: !hayDueno(),
+  turno: { inicio: leerConfig('turno_inicio'), fin: leerConfig('turno_fin') },
+}));
+
+ruta('POST', '/api/configurar', null, (b) => {
+  if (hayDueno()) throw new ErrorApi(409, 'El restaurante ya tiene dueño registrado');
+  const nombre = texto(b.nombre, 80);
+  if (nombre.split(' ').length < 2) throw new ErrorApi(400, 'Escribe nombre y apellido');
+  validarNuevaClave(b.clave, b.confirmar);
+  const id = db.prepare('INSERT INTO trabajadores (nombre, nombre_clave, cargo, creado_en) VALUES (?,?,?,?)')
+    .run(cifrar(nombre), claveNombre(nombre), 'dueno', Date.now()).lastInsertRowid;
+  fijarClave(id, b.clave);
+  return crearSesion(db.prepare('SELECT * FROM trabajadores WHERE id = ?').get(id));
+});
+
+ruta('POST', '/api/entrar', null, (b, p, u, token, req) => {
+  const clave = claveNombre(b.nombre);
+  if (!clave) throw new ErrorApi(400, 'Escribe tu nombre y apellido');
+  const ip = `ip:${req.socket.remoteAddress}`;
+  revisarIntentos(clave, ip);
+  const t = db.prepare('SELECT * FROM trabajadores WHERE nombre_clave = ? AND activo = 1').get(clave);
+  if (!t) { fallo(clave, ip); throw new ErrorApi(401, 'No encontramos ese nombre. Pídele al dueño que te registre.'); }
+  const nombre = descifrar(t.nombre);
+  if (!t.clave_hash) {
+    // primera vez: el trabajador crea su contraseña con el código de activación que le da el dueño
+    if (b.confirmar == null) throw new ErrorApi(409, 'Es tu primera vez: escribe tu código de activación y crea tu contraseña', { primeraVez: true, nombre });
+    const codigo = descifrar(t.codigo) || '';
+    const dado = String(b.codigo || '').replace(/\D/g, '');
+    if (!codigo || dado.length !== codigo.length || !crypto.timingSafeEqual(Buffer.from(dado), Buffer.from(codigo))) {
+      fallo(clave, ip);
+      throw new ErrorApi(401, 'El código de activación no es correcto. Pídeselo al dueño.', { primeraVez: true, nombre });
+    }
+    validarNuevaClave(b.clave, b.confirmar);
+    fijarClave(t.id, b.clave);
+    db.prepare('UPDATE trabajadores SET codigo = NULL WHERE id = ?').run(t.id);
+    intentos.delete(clave);
+    return crearSesion(t);
+  }
+  if (!claveCorrecta(t, b.clave)) { fallo(clave, ip); throw new ErrorApi(401, 'Contraseña incorrecta'); }
+  intentos.delete(clave);
+  return crearSesion(t);
+});
+
+ruta('POST', '/api/salir', TODOS, (b, p, u, token) => {
+  db.prepare('DELETE FROM sesiones WHERE token = ?').run(hashToken(token));
+  return { ok: true };
+});
+ruta('GET', '/api/yo', TODOS, (b, p, u) => ({ usuario: publico(u), expira_en: u.expira_en }));
+
+ruta('GET', '/api/estado', TODOS, () => estadoGeneral());
+ruta('GET', '/api/cuentas', ['mozo', 'caja'], () => cuentasAbiertas());
+ruta('GET', '/api/ventas', ['caja'], () => ventasDeHoy());
+ruta('GET', '/api/ingresos', DUENO, () => ingresos());
+
+ruta('POST', '/api/pedidos', ['mozo'], (b, p, u) => {
+  const mesa = db.prepare('SELECT * FROM mesas WHERE id = ? AND activa = 1').get(entero(b.mesa_id));
+  if (!mesa) throw new ErrorApi(400, 'Mesa inválida');
+  if (!Array.isArray(b.items) || !b.items.length) throw new ErrorApi(400, 'El boleto está vacío');
+
+  const getPlato = db.prepare('SELECT * FROM platos WHERE id = ? AND activo = 1');
+  const items = b.items.map((it) => {
+    const plato = getPlato.get(entero(it.plato_id));
+    if (!plato) throw new ErrorApi(400, 'Un plato ya no existe en la carta');
+    if (!plato.disponible) throw new ErrorApi(409, `"${plato.nombre}" está agotado`);
+    const cantidad = entero(it.cantidad);
+    if (cantidad < 1 || cantidad > 99) throw new ErrorApi(400, 'Cantidad inválida');
+    return { plato, cantidad, excepciones: lista(it.excepciones, EXCEPCIONES), nota: texto(it.nota, 200) };
+  });
+
+  const id = transaccion(() => {
+    const ahora = Date.now();
+    let cuenta = db.prepare(`SELECT id FROM cuentas WHERE mesa_id = ? AND estado = 'abierta'`).get(mesa.id);
+    if (!cuenta) cuenta = { id: db.prepare('INSERT INTO cuentas (mesa_id, abierta_en) VALUES (?, ?)').run(mesa.id, ahora).lastInsertRowid };
+    const pedidoId = db.prepare('INSERT INTO pedidos (cuenta_id, mesa_id, mozo_id, mozo, nota, creado_en) VALUES (?,?,?,?,?,?)')
+      .run(cuenta.id, mesa.id, u.id, cifrar(u.nombre), texto(b.nota, 200), ahora).lastInsertRowid;
+    const ins = db.prepare('INSERT INTO pedido_items (pedido_id, plato_id, nombre, precio, cantidad, excepciones, nota) VALUES (?,?,?,?,?,?,?)');
+    for (const it of items) ins.run(pedidoId, it.plato.id, it.plato.nombre, it.plato.precio, it.cantidad, JSON.stringify(it.excepciones), it.nota);
+    return Number(pedidoId);
+  });
+  avisar('nuevo_pedido', { id, mesa: mesa.numero });
+  return { id };
+});
+
+ruta('POST', '/api/pedidos/(\\d+)/tomar', ['cocina'], (b, [id]) => {
+  cambiarEstado(entero(id), ['pendiente'], 'preparando', 'tomado_en');
+  avisar('pedido_tomado', { id: entero(id) });
+  return { ok: true };
+});
+ruta('POST', '/api/pedidos/(\\d+)/devolver', ['cocina'], (b, [id]) => {
+  cambiarEstado(entero(id), ['preparando'], 'pendiente');
+  db.prepare('UPDATE pedidos SET tomado_en = NULL WHERE id = ?').run(entero(id));
+  avisar('pedido_devuelto', { id: entero(id) });
+  return { ok: true };
+});
+ruta('POST', '/api/pedidos/(\\d+)/entregar', ['cocina'], (b, [id]) => {
+  // Cuerpo opcional { items: [{ id, cantidad }] }: solo esos platos salen. Sin cuerpo, sale el boleto completo.
+  const p = pedidoPorId(entero(id));
+  if (!['preparando', 'pendiente'].includes(p.estado)) throw new ErrorApi(409, `El pedido ya está "${p.estado}"`);
+  const items = db.prepare('SELECT * FROM pedido_items WHERE pedido_id = ? ORDER BY id').all(p.id);
+  const elegidos = new Map();
+  if (Array.isArray(b.items)) {
+    for (const x of b.items) {
+      const it = items.find((i) => i.id === entero(x.id));
+      const n = entero(x.cantidad);
+      if (!it || !(n >= 0) || n > it.cantidad) throw new ErrorApi(400, 'Cantidad inválida');
+      if (n) elegidos.set(it.id, n);
+    }
+    if (!elegidos.size) throw new ErrorApi(400, 'Marca al menos un plato listo');
+  }
+  const completo = !elegidos.size || items.every((i) => elegidos.get(i.id) === i.cantidad);
+  const ahora = Date.now();
+  let salida = p.id;
+  transaccion(() => {
+    if (completo) {
+      db.prepare(`UPDATE pedidos SET estado = 'listo', listo_en = ?, tomado_en = COALESCE(tomado_en, ?) WHERE id = ?`).run(ahora, ahora, p.id);
+      return;
+    }
+    // los platos listos se separan en un boleto propio que pasa al mozo; el resto sigue en cocina
+    salida = Number(db.prepare(`INSERT INTO pedidos (cuenta_id, mesa_id, mozo_id, mozo, nota, estado, creado_en, tomado_en, listo_en)
+                                VALUES (?,?,?,?,?, 'listo', ?,?,?)`)
+      .run(p.cuenta_id, p.mesa_id, p.mozo_id, p.mozo, p.nota, p.creado_en, p.tomado_en ?? ahora, ahora).lastInsertRowid);
+    for (const it of items) {
+      const n = elegidos.get(it.id);
+      if (!n) continue;
+      if (n === it.cantidad) db.prepare('UPDATE pedido_items SET pedido_id = ? WHERE id = ?').run(salida, it.id);
+      else {
+        db.prepare('UPDATE pedido_items SET cantidad = cantidad - ? WHERE id = ?').run(n, it.id);
+        db.prepare('INSERT INTO pedido_items (pedido_id, plato_id, nombre, precio, cantidad, excepciones, nota) VALUES (?,?,?,?,?,?,?)')
+          .run(salida, it.plato_id, it.nombre, it.precio, n, it.excepciones, it.nota);
+      }
+    }
+    if (p.estado === 'pendiente') db.prepare(`UPDATE pedidos SET estado = 'preparando', tomado_en = ? WHERE id = ?`).run(ahora, p.id);
+  });
+  const mesa = db.prepare('SELECT numero FROM mesas WHERE id = ?').get(p.mesa_id).numero;
+  const platos = db.prepare('SELECT nombre, cantidad FROM pedido_items WHERE pedido_id = ?').all(salida)
+    .map((i) => `${i.cantidad}× ${i.nombre}`).join(', ');
+  avisar('pedido_listo', { id: salida, mesa, platos, mozo_id: p.mozo_id, parcial: !completo });
+  return { ok: true, parcial: !completo };
+});
+ruta('POST', '/api/pedidos/(\\d+)/servido', ['mozo'], (b, [id]) => {
+  cambiarEstado(entero(id), ['listo'], 'servido', 'servido_en');
+  avisar('pedido_servido', { id: entero(id) });
+  return { ok: true };
+});
+ruta('POST', '/api/pedidos/(\\d+)/cancelar', ['mozo'], (b, [id]) => {
+  cambiarEstado(entero(id), ['pendiente'], 'cancelado');
+  avisar('pedido_cancelado', { id: entero(id) });
+  return { ok: true };
+});
+
+ruta('POST', '/api/cuentas/(\\d+)/cobrar', ['caja'], (b, [id], u) => {
+  const cuenta = db.prepare('SELECT * FROM cuentas WHERE id = ?').get(entero(id));
+  if (!cuenta) throw new ErrorApi(404, 'Cuenta no encontrada');
+  if (cuenta.estado !== 'abierta') throw new ErrorApi(409, 'Esta cuenta ya fue cobrada');
+  const metodo = METODOS.includes(b.metodo) ? b.metodo : null;
+  if (!metodo) throw new ErrorApi(400, 'Elige un método de pago');
+  const { total } = detalleCuenta(cuenta);
+  const recibido = metodo === 'efectivo' && b.recibido != null && b.recibido !== '' ? Math.round(Number(b.recibido)) : null;
+  if (recibido != null && (!Number.isFinite(recibido) || recibido < total)) throw new ErrorApi(400, 'El monto recibido no cubre el total');
+  transaccion(() => {
+    db.prepare(`UPDATE cuentas SET estado='pagada', pagada_en=?, total=?, metodo_pago=?, recibido=?, cajero=? WHERE id=?`)
+      .run(Date.now(), total, metodo, recibido, cifrar(u.nombre), cuenta.id);
+    db.prepare(`UPDATE pedidos SET estado='cancelado' WHERE cuenta_id=? AND estado='pendiente'`).run(cuenta.id);
+  });
+  avisar('cuenta_cobrada', { id: cuenta.id });
+  return { ok: true, total };
+});
+
+// --- carta ---
+ruta('POST', '/api/platos', DUENO, (b) => {
+  const p = validarPlato(b);
+  const r = db.prepare(`INSERT INTO platos (categoria_id, nombre, descripcion, precio, alergenos, disponible, creado_en)
+                        VALUES (?,?,?,?,?,?,?)`).run(p.categoria_id, p.nombre, p.descripcion, p.precio, p.alergenos, p.disponible, Date.now());
+  avisar('carta');
+  return { id: Number(r.lastInsertRowid) };
+});
+ruta('PUT', '/api/platos/(\\d+)', DUENO, (b, [id]) => {
+  const p = validarPlato(b);
+  const r = db.prepare(`UPDATE platos SET categoria_id=?, nombre=?, descripcion=?, precio=?, alergenos=?, disponible=? WHERE id=? AND activo=1`)
+    .run(p.categoria_id, p.nombre, p.descripcion, p.precio, p.alergenos, p.disponible, entero(id));
+  if (!r.changes) throw new ErrorApi(404, 'Plato no encontrado');
+  avisar('carta');
+  return { ok: true };
+});
+ruta('POST', '/api/platos/(\\d+)/disponible', DUENO, (b, [id]) => {
+  db.prepare('UPDATE platos SET disponible = ? WHERE id = ?').run(b.disponible ? 1 : 0, entero(id));
+  avisar('carta');
+  return { ok: true };
+});
+ruta('DELETE', '/api/platos/(\\d+)', DUENO, (b, [id]) => {
+  db.prepare('UPDATE platos SET activo = 0 WHERE id = ?').run(entero(id));
+  avisar('carta');
+  return { ok: true };
+});
+
+ruta('POST', '/api/categorias', DUENO, (b) => {
+  const nombre = texto(b.nombre, 40);
+  if (!nombre) throw new ErrorApi(400, 'La sección necesita un nombre');
+  const orden = db.prepare('SELECT COALESCE(MAX(orden),0)+1 AS o FROM categorias').get().o;
+  db.prepare('INSERT INTO categorias (nombre, orden, es_ninos) VALUES (?,?,?)').run(nombre, orden, b.es_ninos ? 1 : 0);
+  avisar('carta');
+  return { ok: true };
+});
+ruta('PUT', '/api/categorias/(\\d+)', DUENO, (b, [id]) => {
+  const nombre = texto(b.nombre, 40);
+  if (!nombre) throw new ErrorApi(400, 'La sección necesita un nombre');
+  db.prepare('UPDATE categorias SET nombre = ?, es_ninos = ? WHERE id = ?').run(nombre, b.es_ninos ? 1 : 0, entero(id));
+  avisar('carta');
+  return { ok: true };
+});
+ruta('DELETE', '/api/categorias/(\\d+)', DUENO, (b, [id]) => {
+  const n = db.prepare('SELECT COUNT(*) AS n FROM platos WHERE categoria_id = ? AND activo = 1').get(entero(id)).n;
+  if (n) throw new ErrorApi(409, 'Primero quita o mueve los platos de esta sección');
+  if (db.prepare('SELECT 1 FROM platos WHERE categoria_id = ? LIMIT 1').get(entero(id))) {
+    throw new ErrorApi(409, 'Esta sección tiene historial de ventas; renómbrala en lugar de borrarla');
+  }
+  db.prepare('DELETE FROM categorias WHERE id = ?').run(entero(id));
+  avisar('carta');
+  return { ok: true };
+});
+
+// --- mesas ---
+ruta('POST', '/api/mesas', DUENO, (b) => {
+  const numero = b.numero == null || b.numero === '' ? db.prepare('SELECT COALESCE(MAX(numero),0)+1 AS n FROM mesas WHERE activa = 1').get().n : entero(b.numero);
+  if (!(numero >= 1 && numero <= 999)) throw new ErrorApi(400, 'El número de mesa debe estar entre 1 y 999');
+  const existe = db.prepare('SELECT * FROM mesas WHERE numero = ?').get(numero);
+  if (existe?.activa) throw new ErrorApi(409, `La mesa ${numero} ya existe`);
+  if (existe) db.prepare('UPDATE mesas SET activa = 1 WHERE id = ?').run(existe.id);
+  else db.prepare('INSERT INTO mesas (numero) VALUES (?)').run(numero);
+  avisar('mesas');
+  return { numero };
+});
+ruta('DELETE', '/api/mesas/(\\d+)', DUENO, (b, [id]) => {
+  if (!db.prepare('SELECT 1 FROM mesas WHERE id = ? AND activa = 1').get(entero(id))) throw new ErrorApi(404, 'Mesa no encontrada');
+  if (db.prepare(`SELECT 1 FROM cuentas WHERE mesa_id = ? AND estado = 'abierta'`).get(entero(id))) {
+    throw new ErrorApi(409, 'La mesa tiene una cuenta abierta');
+  }
+  db.prepare('UPDATE mesas SET activa = 0 WHERE id = ?').run(entero(id));
+  avisar('mesas');
+  return { ok: true };
+});
+ruta('POST', '/api/mesas/(\\d+)/reactivar', DUENO, (b, [id]) => {
+  db.prepare('UPDATE mesas SET activa = 1 WHERE id = ?').run(entero(id));
+  avisar('mesas');
+  return { ok: true };
+});
+
+// --- trabajadores ---
+ruta('GET', '/api/trabajadores', DUENO, () => db.prepare(`
+  SELECT t.id, t.nombre, t.cargo, t.creado_en, t.codigo, (t.clave_hash IS NOT NULL) AS tiene_clave,
+    EXISTS (SELECT 1 FROM sesiones s WHERE s.trabajador_id = t.id AND s.expira_en > ?) AS conectado
+  FROM trabajadores t WHERE t.activo = 1`).all(Date.now())
+  .map((t) => ({ id: t.id, nombre: descifrar(t.nombre), cargo: t.cargo, creado_en: t.creado_en,
+    tiene_clave: !!t.tiene_clave, conectado: !!t.conectado, codigo: t.tiene_clave ? null : descifrar(t.codigo) }))
+  .sort((a, b) => CARGOS.indexOf(a.cargo) - CARGOS.indexOf(b.cargo) || a.nombre.localeCompare(b.nombre, 'es')));
+
+function validarTrabajador(b, idActual) {
+  const nombre = texto(b.nombre, 80);
+  if (nombre.split(' ').length < 2) throw new ErrorApi(400, 'Escribe nombre y apellido');
+  if (!CARGOS.includes(b.cargo)) throw new ErrorApi(400, 'Cargo inválido');
+  const clave = claveNombre(nombre);
+  const otro = db.prepare('SELECT id FROM trabajadores WHERE nombre_clave = ? AND activo = 1').get(clave);
+  if (otro && otro.id !== idActual) throw new ErrorApi(409, 'Ya hay un trabajador con ese nombre');
+  return { nombre, clave, cargo: b.cargo };
+}
+function liberarNombreInactivo(clave) {
+  // un trabajador eliminado no debe bloquear su nombre para alguien nuevo
+  db.prepare(`UPDATE trabajadores SET nombre_clave = nombre_clave || '#' || id WHERE nombre_clave = ? AND activo = 0`).run(clave);
+}
+ruta('POST', '/api/trabajadores', DUENO, (b) => {
+  const t = validarTrabajador(b);
+  liberarNombreInactivo(t.clave);
+  const codigo = generarCodigo();
+  db.prepare('INSERT INTO trabajadores (nombre, nombre_clave, cargo, creado_en, codigo) VALUES (?,?,?,?,?)')
+    .run(cifrar(t.nombre), t.clave, t.cargo, Date.now(), cifrar(codigo));
+  avisar('personal');
+  return { ok: true, codigo };
+});
+ruta('PUT', '/api/trabajadores/(\\d+)', DUENO, (b, [id], u) => {
+  const tid = entero(id);
+  const t = validarTrabajador(b, tid);
+  const actual = db.prepare('SELECT * FROM trabajadores WHERE id = ? AND activo = 1').get(tid);
+  if (!actual) throw new ErrorApi(404, 'Trabajador no encontrado');
+  if (actual.cargo === 'dueno' && t.cargo !== 'dueno') {
+    const duenos = db.prepare(`SELECT COUNT(*) AS n FROM trabajadores WHERE cargo='dueno' AND activo=1`).get().n;
+    if (duenos <= 1) throw new ErrorApi(409, 'Debe quedar al menos un dueño');
+  }
+  liberarNombreInactivo(t.clave);
+  db.prepare('UPDATE trabajadores SET nombre = ?, nombre_clave = ?, cargo = ? WHERE id = ?').run(cifrar(t.nombre), t.clave, t.cargo, tid);
+  if (actual.cargo !== t.cargo && tid !== u.id) db.prepare('DELETE FROM sesiones WHERE trabajador_id = ?').run(tid);
+  avisar('personal');
+  return { ok: true };
+});
+ruta('POST', '/api/trabajadores/(\\d+)/reiniciar-clave', DUENO, (b, [id], u) => {
+  const tid = entero(id);
+  if (tid === u.id) throw new ErrorApi(409, 'Para cambiar tu propia contraseña ve a Seguridad');
+  const codigo = generarCodigo();
+  db.prepare('UPDATE trabajadores SET sal = NULL, clave_hash = NULL, codigo = ? WHERE id = ? AND activo = 1').run(cifrar(codigo), tid);
+  db.prepare('DELETE FROM sesiones WHERE trabajador_id = ?').run(tid);
+  avisar('personal');
+  return { ok: true, codigo };
+});
+ruta('DELETE', '/api/trabajadores/(\\d+)', DUENO, (b, [id], u) => {
+  const tid = entero(id);
+  if (tid === u.id) throw new ErrorApi(409, 'No puedes eliminarte a ti mismo');
+  const t = db.prepare('SELECT cargo FROM trabajadores WHERE id = ? AND activo = 1').get(tid);
+  if (!t) throw new ErrorApi(404, 'Trabajador no encontrado');
+  // al eliminar se borran también su contraseña y código: la cuenta queda inutilizable
+  db.prepare(`UPDATE trabajadores SET activo = 0, sal = NULL, clave_hash = NULL, codigo = NULL, nombre_clave = nombre_clave || '#' || id WHERE id = ?`).run(tid);
+  db.prepare('DELETE FROM sesiones WHERE trabajador_id = ?').run(tid);
+  avisar('personal');
+  return { ok: true };
+});
+ruta('POST', '/api/mi-clave', TODOS, (b, p, u, token, req) => {
+  const k = `clave:${u.id}`;
+  revisarIntentos(k);
+  if (!claveCorrecta(u, b.actual)) { fallo(k, `ip:${req.socket.remoteAddress}`); throw new ErrorApi(401, 'La contraseña actual no es correcta'); }
+  validarNuevaClave(b.clave, b.confirmar);
+  if (claveCorrecta(u, b.clave)) throw new ErrorApi(400, 'La nueva contraseña debe ser distinta de la actual');
+  fijarClave(u.id, b.clave);
+  // cierra las demás sesiones de esta persona (por si alguien conocía la contraseña anterior)
+  db.prepare('DELETE FROM sesiones WHERE trabajador_id = ? AND token <> ?').run(u.id, hashToken(token));
+  return { ok: true };
+});
+
+// --- seguridad ---
+ruta('GET', '/api/seguridad', DUENO, () => {
+  const porCargo = db.prepare(`SELECT t.cargo, COUNT(*) AS n FROM sesiones s JOIN trabajadores t ON t.id = s.trabajador_id
+                                WHERE s.expira_en > ? GROUP BY t.cargo`).all(Date.now());
+  const sinClave = db.prepare('SELECT COUNT(*) AS n FROM trabajadores WHERE activo = 1 AND clave_hash IS NULL').get().n;
+  return { sesiones: porCargo, sinClave, cifrado: true, red: direccionesRed(), respaldo: estadoRespaldos() };
+});
+ruta('POST', '/api/seguridad/cerrar-sesiones', DUENO, (b, p, u, token) => {
+  const r = db.prepare('DELETE FROM sesiones WHERE token <> ?').run(hashToken(token));
+  for (const c of clientes) if (c.token !== hashToken(token)) { c.res.write('event: sesion\ndata: {"tipo":"cerrada"}\n\n'); c.res.end(); clientes.delete(c); }
+  return { ok: true, cerradas: r.changes };
+});
+
+// --- turno ---
+ruta('PUT', '/api/turno', DUENO, (b) => {
+  const inicio = validarHora(b.inicio);
+  const fin = validarHora(b.fin);
+  if (fin <= inicio) throw new ErrorApi(400, 'La hora de cierre debe ser después de la de apertura');
+  guardarConfig('turno_inicio', inicio);
+  guardarConfig('turno_fin', fin);
+  return { ok: true };
+});
+
+// --- tiempos de entrega ---
+ruta('PUT', '/api/tiempos', DUENO, (b) => {
+  const cocina = entero(b.cocina);
+  const mozo = entero(b.mozo);
+  if (!(cocina >= 1 && cocina <= 120)) throw new ErrorApi(400, 'El tiempo de cocina debe estar entre 1 y 120 minutos');
+  if (!(mozo >= 1 && mozo <= 60)) throw new ErrorApi(400, 'El tiempo del mozo debe estar entre 1 y 60 minutos');
+  guardarConfig('tiempo_cocina', String(cocina));
+  guardarConfig('tiempo_mozo', String(mozo));
+  avisar('tiempos');
+  return { ok: true };
+});
+
+// ---------- servidor ----------
+const TIPOS = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json',
+};
+
+function archivoEstatico(req, res, url) {
+  let rel;
+  try { rel = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end(); }
+  if (rel === '/') rel = '/index.html';
+  if (rel.includes('\0')) { res.writeHead(400); return res.end(); }
+  const archivo = path.normalize(path.join(PUBLICO, rel));
+  if (!archivo.startsWith(PUBLICO + path.sep)) { res.writeHead(403); return res.end(); }
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+  fs.readFile(archivo, (err, datos) => {
+    if (err) { res.writeHead(404); return res.end('No encontrado'); }
+    const ext = path.extname(archivo);
+    res.writeHead(200, {
+      'Content-Type': TIPOS[ext] || 'application/octet-stream',
+      'Cache-Control': ext === '.webp' ? 'public, max-age=86400' : 'no-cache',
+    });
+    res.end(datos);
+  });
+}
+
+const tokenDe = (req, url) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';
+
+const servidor = http.createServer((req, res) => {
+  for (const [k, v] of Object.entries(CABECERAS_SEGURIDAD)) res.setHeader(k, v);
+  atender(req, res).catch((e) => {
+    console.error(e);
+    if (!res.headersSent) enviar(res, 500, { error: 'Error interno del servidor' });
+    else res.end();
+  });
+});
+servidor.requestTimeout = 30000;
+servidor.headersTimeout = 15000;
+
+async function atender(req, res) {
+  let url;
+  try { url = new URL(req.url, 'http://local'); } catch { res.writeHead(400); return res.end(); }
+
+  if (url.pathname === '/api/eventos') {
+    const u = usuarioDeToken(tokenDe(req, url));
+    if (!u) { res.writeHead(401); return res.end(); }
+    if (clientes.size > 200) { res.writeHead(503); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    res.write('retry: 3000\n\n');
+    const cliente = { res, expira: u.expira_en, token: hashToken(tokenDe(req, url)) };
+    clientes.add(cliente);
+    req.on('close', () => clientes.delete(cliente));
+    return;
+  }
+
+  if (!url.pathname.startsWith('/api/')) return archivoEstatico(req, res, url);
+
+  for (const r of rutas) {
+    if (r.metodo !== req.method) continue;
+    const m = url.pathname.match(r.patron);
+    if (!m) continue;
+    try {
+      let usuario = null;
+      const token = tokenDe(req, url);
+      if (r.roles) {
+        usuario = usuarioDeToken(token);
+        if (!usuario) throw new ErrorApi(401, 'Tu sesión terminó. Vuelve a entrar.');
+        if (r.roles.length && usuario.cargo !== 'dueno' && !r.roles.includes(usuario.cargo)) {
+          throw new ErrorApi(403, 'Tu cargo no tiene acceso a esta sección');
+        }
+      }
+      const conCuerpo = Number(req.headers['content-length'] || 0) > 0 || !!req.headers['transfer-encoding'];
+      if (req.method !== 'GET' && conCuerpo && !String(req.headers['content-type'] || '').startsWith('application/json')) {
+        throw new ErrorApi(415, 'Formato no admitido');
+      }
+      const cuerpo = req.method === 'GET' ? {} : await leerCuerpo(req);
+      if (cuerpo === null || typeof cuerpo !== 'object' || Array.isArray(cuerpo)) throw new ErrorApi(400, 'Cuerpo inválido');
+      return enviar(res, 200, r.fn(cuerpo, m.slice(1), usuario, token, req));
+    } catch (e) {
+      if (e instanceof ErrorApi) return enviar(res, e.status, { error: e.message, ...(e.extra || {}) });
+      console.error(e);
+      return enviar(res, 500, { error: 'Error interno del servidor' });
+    }
+  }
+  enviar(res, 404, { error: 'Ruta no encontrada' });
+}
+
+// direcciones para conectar tablets y celulares (solo redes locales, sin adaptadores virtuales)
+function direccionesRed() {
+  const lista = [];
+  for (const [nombre, ifaces] of Object.entries(os.networkInterfaces())) {
+    if (/vEthernet|VirtualBox|VMware|WSL|Hyper-V|docker|Loopback/i.test(nombre)) continue;
+    for (const i of ifaces || []) {
+      if (i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')) lista.push(`http://${i.address}:${PUERTO}`);
+    }
+  }
+  return lista;
+}
+
+servidor.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') {
+    console.log(`\n  El Amiguito ya está funcionando en esta computadora (puerto ${PUERTO}).`);
+    console.log(`  Ábrelo en el navegador: http://localhost:${PUERTO}\n`);
+  } else {
+    console.error('\n  No se pudo iniciar el servidor:', e.message, '\n');
+  }
+  process.exit(3);
+});
+
+servidor.listen(PUERTO, '0.0.0.0', () => {
+  console.log('\n  Restaurante El Amiguito — sistema de gestión');
+  console.log(`  En esta computadora:  http://localhost:${PUERTO}`);
+  for (const d of direccionesRed()) console.log(`  En tablets/celulares: ${d}`);
+  if (respaldar()) console.log('  Respaldo del día guardado en datos\\respaldos');
+  setInterval(respaldar, 60 * 60 * 1000).unref(); // revisa cada hora: si cambió el día, guarda otro
+  console.log('\n  (Deja esta ventana abierta mientras el restaurante esté funcionando)\n');
+});
