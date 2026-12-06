@@ -275,25 +275,159 @@ function ingresos() {
     dias.push({ dia: desde, total: resumenPagadas(pagadasEntre(desde, hasta)).total });
   }
   const abiertas = cuentasAbiertas();
-  const porMozo = db.prepare(`
-    SELECT p.mozo_id, MAX(p.mozo) AS nombre, SUM(i.cantidad * i.precio) AS monto, COUNT(DISTINCT p.cuenta_id) AS mesas
-    FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id JOIN cuentas c ON c.id = p.cuenta_id
-    WHERE c.estado = 'pagada' AND c.pagada_en >= ? AND p.estado <> 'cancelado'
-    GROUP BY p.mozo_id ORDER BY monto DESC`).all(hoy).map((x) => ({ ...x, nombre: descifrar(x.nombre) }));
-  const prom = (sql) => { const v = db.prepare(sql).get(hoy).m; return v == null ? null : Math.round(v / 60000 * 10) / 10; };
-  const tiemposHoy = {
-    cocina: prom(`SELECT AVG(listo_en - creado_en) AS m FROM pedidos WHERE listo_en IS NOT NULL AND creado_en >= ?`),
-    mozo: prom(`SELECT AVG(servido_en - listo_en) AS m FROM pedidos WHERE servido_en IS NOT NULL AND listo_en IS NOT NULL AND creado_en >= ?`),
-    meta: tiempos(),
-  };
+  // el mismo día de la semana pasada, hasta la misma hora, para comparar
+  const semanaPasada = new Date(hoy); semanaPasada.setDate(semanaPasada.getDate() - 7);
+  const finComparable = semanaPasada.getTime() + (Date.now() - hoy);
+  const comparable = resumenPagadas(pagadasEntre(semanaPasada.getTime(), finComparable));
   return {
     ...r,
-    tiemposHoy,
     promedio: r.cuentas ? Math.round(r.total / r.cuentas) : 0,
-    porHora, platosTop, dias, porMozo,
+    porHora, platosTop, dias,
+    semanaPasada: { total: comparable.total, cuentas: comparable.cuentas, dia: semanaPasada.getTime() },
     enCurso: { mesas: abiertas.length, total: abiertas.reduce((s, c) => s + c.total, 0) },
     pagadas: pagadas.slice(0, 30),
   };
+}
+
+// ---------- historial: ingresos por mes y por año (todo queda guardado en la base) ----------
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+function totalesEntre(desde, hasta) {
+  const f = db.prepare(`SELECT COALESCE(SUM(total), 0) AS total, COUNT(*) AS cuentas FROM cuentas
+                        WHERE estado = 'pagada' AND pagada_en >= ? AND pagada_en < ?`).get(desde, hasta);
+  return { total: f.total, cuentas: f.cuentas };
+}
+function historial(tipo, anio, mes) {
+  const ahoraMs = Date.now();
+  const esMes = tipo === 'mes';
+  const desde = esMes ? new Date(anio, mes - 1, 1) : new Date(anio, 0, 1);
+  const hasta = esMes ? new Date(anio, mes, 1) : new Date(anio + 1, 0, 1);
+  const filas = db.prepare(`SELECT pagada_en, total, metodo_pago FROM cuentas
+                            WHERE estado = 'pagada' AND pagada_en >= ? AND pagada_en < ?`).all(desde.getTime(), hasta.getTime());
+  const n = esMes ? new Date(anio, mes, 0).getDate() : 12;
+  const serie = Array.from({ length: n }, (_, k) => {
+    const ini = esMes ? new Date(anio, mes - 1, k + 1) : new Date(anio, k, 1);
+    return { n: k + 1, desde: ini.getTime(), total: 0, cuentas: 0, futuro: ini.getTime() > ahoraMs };
+  });
+  const porMetodo = { efectivo: 0, tarjeta: 0 };
+  let total = 0;
+  for (const c of filas) {
+    const d = new Date(c.pagada_en);
+    const k = esMes ? d.getDate() - 1 : d.getMonth();
+    serie[k].total += c.total; serie[k].cuentas++;
+    porMetodo[c.metodo_pago] = (porMetodo[c.metodo_pago] || 0) + c.total;
+    total += c.total;
+  }
+  const enCurso = desde.getTime() <= ahoraMs && ahoraMs < hasta.getTime();
+  // período anterior: el mes o el año previo; si este está en curso, solo hasta el mismo punto
+  const antDesde = esMes ? new Date(anio, mes - 2, 1) : new Date(anio - 1, 0, 1);
+  const antHasta = esMes ? new Date(anio, mes - 1, 1) : new Date(anio, 0, 1);
+  let antCorte = antHasta.getTime();
+  if (enCurso) {
+    const c = esMes ? new Date(anio, mes - 2, new Date().getDate(), new Date().getHours(), new Date().getMinutes())
+      : new Date(anio - 1, new Date().getMonth(), new Date().getDate(), new Date().getHours(), new Date().getMinutes());
+    antCorte = Math.min(antCorte, c.getTime());
+  }
+  const anterior = { ...totalesEntre(antDesde.getTime(), antCorte), completo: totalesEntre(antDesde.getTime(), antHasta.getTime()).total, parcial: enCurso };
+  const platosTop = db.prepare(`
+    SELECT i.nombre, SUM(i.cantidad) AS cantidad, SUM(i.cantidad * i.precio) AS monto
+    FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id JOIN cuentas c ON c.id = p.cuenta_id
+    WHERE c.estado = 'pagada' AND c.pagada_en >= ? AND c.pagada_en < ? AND p.estado <> 'cancelado'
+    GROUP BY i.nombre ORDER BY monto DESC LIMIT 10`).all(desde.getTime(), hasta.getTime());
+  const conVentas = serie.filter((x) => x.total > 0);
+  const mejor = conVentas.length ? conVentas.reduce((a, b) => (b.total > a.total ? b : a)) : null;
+  const primera = db.prepare(`SELECT MIN(pagada_en) AS m FROM cuentas WHERE estado = 'pagada'`).get().m;
+  const transcurridos = serie.filter((x) => !x.futuro).length || 1;
+  return {
+    tipo, anio, mes: esMes ? mes : null,
+    nombre: esMes ? `${MESES[mes - 1]} ${anio}` : String(anio),
+    total, cuentas: filas.length, porMetodo,
+    promedio: filas.length ? Math.round(total / filas.length) : 0,
+    promedioPorUnidad: Math.round(total / transcurridos),
+    enCurso, serie, anterior, platosTop, mejor,
+    primerAnio: primera ? new Date(primera).getFullYear() : new Date().getFullYear(),
+    ahora: ahoraMs,
+  };
+}
+
+// ---------- rendimiento del equipo: compara a cada trabajador con los de su mismo cargo ----------
+// en los promedios de tiempo no cuentan los boletos que alguien olvidó marcar (más de 1 hora al mozo, 3 horas en cocina);
+// en la puntualidad sí cuentan, como fuera de la meta
+const TOPE_MOZO = 60 * 60000;
+const TOPE_COCINA = 3 * 60 * 60000;
+function inicioPeriodo(periodo) {
+  const d = new Date(inicioDelDia());
+  if (periodo === 'semana') { const dia = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dia); } // desde el lunes
+  if (periodo === 'mes') d.setDate(1);
+  return d.getTime();
+}
+function rendimiento(periodo) {
+  const desde = inicioPeriodo(periodo);
+  const meta = tiempos();
+  const nombres = new Map(db.prepare('SELECT id, nombre, activo FROM trabajadores').all()
+    .map((t) => [t.id, { nombre: descifrar(t.nombre), activo: !!t.activo }]));
+  const quien = (id, respaldo) => ({ id, nombre: nombres.get(id)?.nombre || respaldo || 'Sin nombre', activo: nombres.get(id)?.activo ?? false });
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
+  const min = (ms) => (ms == null ? null : Math.round(ms / 60000 * 10) / 10);
+  // puntaje 0–100 dentro del mismo cargo: el promedio de las partes que tienen datos
+  const puntuar = (lista, partes) => {
+    for (const x of lista) {
+      const vals = partes.map((f) => f(x)).filter((v) => v != null);
+      x.puntaje = vals.length ? Math.round(vals.reduce((s, v) => s + v, 0) / vals.length) : 0;
+    }
+    lista.sort((a, b) => b.puntaje - a.puntaje);
+    lista.forEach((x, i) => { x.puesto = i + 1; });
+    return lista;
+  };
+
+  const mozos = db.prepare(`
+    SELECT p.mozo_id AS id, MAX(p.mozo) AS respaldo,
+      COUNT(DISTINCT p.cuenta_id) AS mesas,
+      (SELECT COALESCE(SUM(i.cantidad * i.precio), 0) FROM pedido_items i JOIN pedidos q ON q.id = i.pedido_id
+        WHERE q.mozo_id = p.mozo_id AND q.creado_en >= ? AND q.estado <> 'cancelado') AS ventas,
+      SUM(CASE WHEN p.servido_en IS NOT NULL AND p.listo_en IS NOT NULL THEN 1 ELSE 0 END) AS entregas,
+      AVG(CASE WHEN p.servido_en IS NOT NULL AND p.listo_en IS NOT NULL AND p.servido_en - p.listo_en <= ${TOPE_MOZO} THEN p.servido_en - p.listo_en END) AS espera,
+      SUM(CASE WHEN p.servido_en IS NOT NULL AND p.listo_en IS NOT NULL AND p.servido_en - p.listo_en <= ? THEN 1 ELSE 0 END) AS a_tiempo
+    FROM pedidos p WHERE p.creado_en >= ? AND p.estado <> 'cancelado' AND p.mozo_id IS NOT NULL
+    GROUP BY p.mozo_id`).all(desde, meta.mozo * 60000, desde)
+    .map((x) => ({ ...quien(x.id, descifrar(x.respaldo)), ventas: x.ventas, mesas: x.mesas,
+      ticket: x.mesas ? Math.round(x.ventas / x.mesas) : 0, entregas: x.entregas, espera: min(x.espera), puntualidad: pct(x.a_tiempo, x.entregas) }));
+  const maxVentas = Math.max(1, ...mozos.map((x) => x.ventas));
+  puntuar(mozos, [(x) => (x.ventas / maxVentas) * 100, (x) => x.puntualidad]);
+
+  const cocina = db.prepare(`
+    SELECT p.cocinero_id AS id, COUNT(*) AS boletos,
+      (SELECT COALESCE(SUM(i.cantidad), 0) FROM pedido_items i JOIN pedidos q ON q.id = i.pedido_id
+        WHERE q.cocinero_id = p.cocinero_id AND q.listo_en >= ?) AS platos,
+      AVG(CASE WHEN p.listo_en - p.creado_en <= ${TOPE_COCINA} THEN p.listo_en - p.creado_en END) AS prep,
+      SUM(CASE WHEN p.listo_en - p.creado_en <= ? THEN 1 ELSE 0 END) AS a_tiempo
+    FROM pedidos p WHERE p.listo_en >= ? AND p.cocinero_id IS NOT NULL
+    GROUP BY p.cocinero_id`).all(desde, meta.cocina * 60000, desde)
+    .map((x) => ({ ...quien(x.id), boletos: x.boletos, platos: x.platos, prep: min(x.prep), puntualidad: pct(x.a_tiempo, x.boletos) }));
+  const maxPlatos = Math.max(1, ...cocina.map((x) => x.platos));
+  puntuar(cocina, [(x) => (x.platos / maxPlatos) * 100, (x) => x.puntualidad]);
+
+  // el nombre del cajero está cifrado (distinto en cada fila): los cobros antiguos sin cajero_id se agrupan por nombre ya descifrado
+  const grupos = new Map();
+  // los cobros antiguos solo guardaron el nombre: se busca a quién corresponde (aunque ya no trabaje)
+  const idPorNombre = new Map();
+  for (const [id, t] of nombres) {
+    const k = normalizarNombre(t.nombre);
+    if (k && (!idPorNombre.has(k) || t.activo)) idPorNombre.set(k, id);
+  }
+  const buscarId = (nombre) => idPorNombre.get(normalizarNombre(nombre)) ?? null;
+  for (const c of db.prepare(`SELECT cajero_id, cajero, total, metodo_pago FROM cuentas WHERE estado = 'pagada' AND pagada_en >= ?`).all(desde)) {
+    const nombre = descifrar(c.cajero) || '';
+    const id = c.cajero_id ?? (nombre ? buscarId(nombre) : null);
+    const clave = id != null ? `id:${id}` : `n:${nombre}`;
+    const g = grupos.get(clave) || { ...quien(id, nombre), cobros: 0, monto: 0, efectivo: 0, tarjeta: 0 };
+    g.cobros++; g.monto += c.total; g[c.metodo_pago === 'efectivo' ? 'efectivo' : 'tarjeta']++;
+    grupos.set(clave, g);
+  }
+  const caja = [...grupos.values()];
+  const maxCobros = Math.max(1, ...caja.map((x) => x.cobros));
+  puntuar(caja, [(x) => (x.cobros / maxCobros) * 100]);
+
+  return { periodo, desde, meta, mozos, cocina, caja };
 }
 
 function pedidoPorId(id) {
@@ -400,6 +534,17 @@ ruta('GET', '/api/estado', TODOS, () => estadoGeneral());
 ruta('GET', '/api/cuentas', ['mozo', 'caja'], () => cuentasAbiertas());
 ruta('GET', '/api/ventas', ['caja'], () => ventasDeHoy());
 ruta('GET', '/api/ingresos', DUENO, () => ingresos());
+ruta('GET', '/api/historial/mes/(\\d{4})/(\\d{1,2})', DUENO, (b, [a, m]) => {
+  const anio = entero(a); const mes = entero(m);
+  if (!(anio >= 2000 && anio <= 2100 && mes >= 1 && mes <= 12)) throw new ErrorApi(400, 'Fecha inválida');
+  return historial('mes', anio, mes);
+});
+ruta('GET', '/api/historial/anio/(\\d{4})', DUENO, (b, [a]) => {
+  const anio = entero(a);
+  if (!(anio >= 2000 && anio <= 2100)) throw new ErrorApi(400, 'Fecha inválida');
+  return historial('anio', anio);
+});
+ruta('GET', '/api/rendimiento/(hoy|semana|mes)', DUENO, (b, [periodo]) => rendimiento(periodo));
 
 ruta('POST', '/api/pedidos', ['mozo'], (b, p, u) => {
   const mesa = db.prepare('SELECT * FROM mesas WHERE id = ? AND activa = 1').get(entero(b.mesa_id));
@@ -430,18 +575,19 @@ ruta('POST', '/api/pedidos', ['mozo'], (b, p, u) => {
   return { id };
 });
 
-ruta('POST', '/api/pedidos/(\\d+)/tomar', ['cocina'], (b, [id]) => {
+ruta('POST', '/api/pedidos/(\\d+)/tomar', ['cocina'], (b, [id], u) => {
   cambiarEstado(entero(id), ['pendiente'], 'preparando', 'tomado_en');
+  db.prepare('UPDATE pedidos SET cocinero_id = ? WHERE id = ?').run(u.id, entero(id));
   avisar('pedido_tomado', { id: entero(id) });
   return { ok: true };
 });
 ruta('POST', '/api/pedidos/(\\d+)/devolver', ['cocina'], (b, [id]) => {
   cambiarEstado(entero(id), ['preparando'], 'pendiente');
-  db.prepare('UPDATE pedidos SET tomado_en = NULL WHERE id = ?').run(entero(id));
+  db.prepare('UPDATE pedidos SET tomado_en = NULL, cocinero_id = NULL WHERE id = ?').run(entero(id));
   avisar('pedido_devuelto', { id: entero(id) });
   return { ok: true };
 });
-ruta('POST', '/api/pedidos/(\\d+)/entregar', ['cocina'], (b, [id]) => {
+ruta('POST', '/api/pedidos/(\\d+)/entregar', ['cocina'], (b, [id], u) => {
   // Cuerpo opcional { items: [{ id, cantidad }] }: solo esos platos salen. Sin cuerpo, sale el boleto completo.
   const p = pedidoPorId(entero(id));
   if (!['preparando', 'pendiente'].includes(p.estado)) throw new ErrorApi(409, `El pedido ya está "${p.estado}"`);
@@ -461,13 +607,14 @@ ruta('POST', '/api/pedidos/(\\d+)/entregar', ['cocina'], (b, [id]) => {
   let salida = p.id;
   transaccion(() => {
     if (completo) {
-      db.prepare(`UPDATE pedidos SET estado = 'listo', listo_en = ?, tomado_en = COALESCE(tomado_en, ?) WHERE id = ?`).run(ahora, ahora, p.id);
+      db.prepare(`UPDATE pedidos SET estado = 'listo', listo_en = ?, tomado_en = COALESCE(tomado_en, ?), cocinero_id = COALESCE(cocinero_id, ?) WHERE id = ?`)
+        .run(ahora, ahora, u.id, p.id);
       return;
     }
     // los platos listos se separan en un boleto propio que pasa al mozo; el resto sigue en cocina
-    salida = Number(db.prepare(`INSERT INTO pedidos (cuenta_id, mesa_id, mozo_id, mozo, nota, estado, creado_en, tomado_en, listo_en)
-                                VALUES (?,?,?,?,?, 'listo', ?,?,?)`)
-      .run(p.cuenta_id, p.mesa_id, p.mozo_id, p.mozo, p.nota, p.creado_en, p.tomado_en ?? ahora, ahora).lastInsertRowid);
+    salida = Number(db.prepare(`INSERT INTO pedidos (cuenta_id, mesa_id, mozo_id, mozo, nota, estado, creado_en, tomado_en, listo_en, cocinero_id)
+                                VALUES (?,?,?,?,?, 'listo', ?,?,?,?)`)
+      .run(p.cuenta_id, p.mesa_id, p.mozo_id, p.mozo, p.nota, p.creado_en, p.tomado_en ?? ahora, ahora, p.cocinero_id ?? u.id).lastInsertRowid);
     for (const it of items) {
       const n = elegidos.get(it.id);
       if (!n) continue;
@@ -478,7 +625,7 @@ ruta('POST', '/api/pedidos/(\\d+)/entregar', ['cocina'], (b, [id]) => {
           .run(salida, it.plato_id, it.nombre, it.precio, n, it.excepciones, it.nota);
       }
     }
-    if (p.estado === 'pendiente') db.prepare(`UPDATE pedidos SET estado = 'preparando', tomado_en = ? WHERE id = ?`).run(ahora, p.id);
+    if (p.estado === 'pendiente') db.prepare(`UPDATE pedidos SET estado = 'preparando', tomado_en = ?, cocinero_id = ? WHERE id = ?`).run(ahora, u.id, p.id);
   });
   const mesa = db.prepare('SELECT numero FROM mesas WHERE id = ?').get(p.mesa_id).numero;
   const platos = db.prepare('SELECT nombre, cantidad FROM pedido_items WHERE pedido_id = ?').all(salida)
@@ -507,8 +654,8 @@ ruta('POST', '/api/cuentas/(\\d+)/cobrar', ['caja'], (b, [id], u) => {
   const recibido = metodo === 'efectivo' && b.recibido != null && b.recibido !== '' ? Math.round(Number(b.recibido)) : null;
   if (recibido != null && (!Number.isFinite(recibido) || recibido < total)) throw new ErrorApi(400, 'El monto recibido no cubre el total');
   transaccion(() => {
-    db.prepare(`UPDATE cuentas SET estado='pagada', pagada_en=?, total=?, metodo_pago=?, recibido=?, cajero=? WHERE id=?`)
-      .run(Date.now(), total, metodo, recibido, cifrar(u.nombre), cuenta.id);
+    db.prepare(`UPDATE cuentas SET estado='pagada', pagada_en=?, total=?, metodo_pago=?, recibido=?, cajero=?, cajero_id=? WHERE id=?`)
+      .run(Date.now(), total, metodo, recibido, cifrar(u.nombre), u.id, cuenta.id);
     db.prepare(`UPDATE pedidos SET estado='cancelado' WHERE cuenta_id=? AND estado='pendiente'`).run(cuenta.id);
   });
   avisar('cuenta_cobrada', { id: cuenta.id });

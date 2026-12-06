@@ -1,7 +1,7 @@
 // Service worker: permite instalar El Amiguito como app y abrirla aunque se corte internet un momento.
 // Primero intenta la red (siempre la versión más nueva); si no hay conexión, usa la última copia guardada.
 // Nunca guarda respuestas de la API (pedidos, ventas, personal): esos datos solo viven en el servidor.
-const CACHE = 'el-amiguito-v1';
+const CACHE = 'el-amiguito-v2';
 const BASE = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest',
   '/img/logo.webp', '/img/logo-cabecera.webp', '/img/insignia.webp', '/img/icono-192.png', '/img/icono-512.png'];
 

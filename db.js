@@ -153,6 +153,14 @@ db.exec('PRAGMA secure_delete = ON;'); // lo borrado se sobrescribe con ceros, n
 if (!db.prepare('PRAGMA table_info(trabajadores)').all().some((c) => c.name === 'codigo')) {
   db.exec('ALTER TABLE trabajadores ADD COLUMN codigo TEXT'); // código de activación (cifrado) para la primera entrada
 }
+// quién preparó cada boleto y quién cobró cada cuenta, para comparar el rendimiento del equipo
+if (!db.prepare('PRAGMA table_info(pedidos)').all().some((c) => c.name === 'cocinero_id')) {
+  db.exec('ALTER TABLE pedidos ADD COLUMN cocinero_id INTEGER REFERENCES trabajadores(id)');
+}
+if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'cajero_id')) {
+  db.exec('ALTER TABLE cuentas ADD COLUMN cajero_id INTEGER REFERENCES trabajadores(id)');
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_pedidos_listo ON pedidos(listo_en)');
 db.exec(`
 CREATE TABLE IF NOT EXISTS dispositivos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

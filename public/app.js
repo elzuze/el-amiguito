@@ -33,7 +33,9 @@ const tiemposMeta = () => S.datos?.tiempos || { cocina: 15, mozo: 3 };
 const calorDe = (desde) => Math.min(1, Math.max(0, (ahora() - desde) / 60000 / (tiemposMeta().cocina + tiemposMeta().mozo)));
 
 const ICONOS = {
-  panel: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  panel: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>',
+  historial: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  rendimiento: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7M10 17h4v3h-4z"/>',
   personal: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c.6-3.4 3-5.5 6-5.5s5.4 2.1 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M16.5 14.6c2.4.2 4 1.9 4.5 4.6"/>',
   carta: '<path d="M12 6c-2-1.5-5-2-8-1.5v14c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5v-14c-3-.5-6 0-8 1.5zM12 6v14"/>',
   mesas: '<ellipse cx="12" cy="9" rx="9" ry="3.5"/><path d="M5 11v8M19 11v8M12 12.5V20"/>',
@@ -46,8 +48,10 @@ const ICONOS = {
   seguridad: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
 };
 const icono = (n) => `<svg class="icono" viewBox="0 0 24 24" aria-hidden="true">${ICONOS[n] || ''}</svg>`;
-const NOMBRE_VISTA = { panel: 'Ingresos', personal: 'Personal', carta: 'Carta', mesas: 'Mesas', seguridad: 'Seguridad', mozo: 'Mozo', cocina: 'Cocina', caja: 'Caja' };
-const VISTAS_DUENO = ['panel', 'personal', 'carta', 'mesas', 'seguridad'];
+const NOMBRE_VISTA = { panel: 'Hoy', historial: 'Ingresos', rendimiento: 'Rendimiento', personal: 'Personal', carta: 'Carta', mesas: 'Mesas', seguridad: 'Seguridad', mozo: 'Mozo', cocina: 'Cocina', caja: 'Caja' };
+// el menú del dueño en grupos: el negocio (números), administrar el local, y trabajar como el equipo
+const GRUPOS_DUENO = [['panel', 'historial', 'rendimiento'], ['personal', 'carta', 'mesas', 'seguridad']];
+const VISTAS_DUENO = GRUPOS_DUENO.flat();
 const VISTAS_TRABAJO = ['mozo', 'cocina', 'caja'];
 
 const guardado = {
@@ -63,6 +67,8 @@ const S = {
   animarTitulo: true,
   datos: null, desfase: 0,
   cuentas: [], ventas: null, ingresos: null, trabajadores: [],
+  hist: { tipo: 'mes', anio: new Date().getFullYear(), mes: new Date().getMonth() + 1 }, historial: null,
+  rendPeriodo: 'mes', rendimiento: null,
   mesaSel: null, catSel: null,
   borradores: guardado.get('borradores', {}),
   hojaAbierta: false,
@@ -187,6 +193,8 @@ async function refrescar() {
         cuentas: v === 'mozo' || v === 'caja' ? api('GET', '/api/cuentas') : null,
         ventas: v === 'caja' ? api('GET', '/api/ventas') : null,
         ingresos: v === 'panel' ? api('GET', '/api/ingresos') : null,
+        historial: v === 'historial' ? api('GET', S.hist.tipo === 'mes' ? `/api/historial/mes/${S.hist.anio}/${S.hist.mes}` : `/api/historial/anio/${S.hist.anio}`) : null,
+        rendimiento: v === 'rendimiento' ? api('GET', `/api/rendimiento/${S.rendPeriodo}`) : null,
         trabajadores: v === 'personal' ? api('GET', '/api/trabajadores') : null,
         seguridad: v === 'seguridad' ? api('GET', '/api/seguridad') : null,
         disp: v === 'seguridad' ? api('GET', '/api/dispositivos') : null,
@@ -454,7 +462,7 @@ function montarApp() {
     <header class="cabecera">
       <img class="cabecera-logo" src="img/logo-cabecera.webp" alt="Restaurante El Amiguito" width="420" height="205">
       ${esDueno() ? `<nav class="nav" aria-label="Secciones">
-        ${VISTAS_DUENO.map(botonNav).join('')}
+        ${GRUPOS_DUENO.map((g) => g.map(botonNav).join('')).join('<span class="nav-sep" aria-hidden="true"></span>')}
         <span class="nav-sep" aria-hidden="true"></span>
         ${VISTAS_TRABAJO.map(botonNav).join('')}
       </nav>` : `<div class="seccion-unica">${icono(u.cargo)}${esc(CARGOS[u.cargo])}</div>`}
@@ -524,7 +532,7 @@ function render() {
   $$('[data-scroll]', vista).forEach((el) => { scrolls[el.dataset.scroll] = el.scrollLeft; });
 
   const entrada = S.animarTitulo && !reducido();
-  const fns = { panel: vistaPanel, personal: vistaPersonal, carta: vistaCarta, mesas: vistaMesasAdmin, seguridad: vistaSeguridad, mozo: vistaMozo, cocina: vistaCocina, caja: vistaCaja };
+  const fns = { panel: vistaPanel, historial: vistaHistorial, rendimiento: vistaRendimiento, personal: vistaPersonal, carta: vistaCarta, mesas: vistaMesasAdmin, seguridad: vistaSeguridad, mozo: vistaMozo, cocina: vistaCocina, caja: vistaCaja };
   vista.innerHTML = (fns[S.vista] || vistaMozo)();
   S.animarTitulo = false;
   if (entrada) {
@@ -553,78 +561,280 @@ function render() {
   if (S.modalPlato) pintarModalPlato();
 }
 
+/* ---------- piezas comunes del dueño: gráficos, comparaciones y selectores ---------- */
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const mayuscula = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
+// montos abreviados para las etiquetas de los gráficos: $845k, $1,2M
+function corto(n) {
+  const v = Math.round(Number(n) || 0);
+  if (v >= 1e6) return `$${(v / 1e6).toFixed(v >= 1e7 ? 0 : 1).replace('.', ',')}M`;
+  if (v >= 1e3) return `$${Math.round(v / 1e3)}k`;
+  return clp(v);
+}
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+
+// variación contra el período anterior, siempre con palabras además del color
+function variacion(actual, anterior, contra) {
+  if (!anterior) return actual ? `<span class="var var-neutra">Sin ventas ${esc(contra)} para comparar</span>` : '';
+  const p = Math.round(((actual - anterior) / anterior) * 100);
+  if (p === 0) return `<span class="var var-neutra">Igual que ${esc(contra)}</span>`;
+  const sube = p > 0;
+  return `<span class="var ${sube ? 'var-sube' : 'var-baja'}"><b>${sube ? '▲' : '▼'} ${Math.abs(p)}%</b> ${sube ? 'más' : 'menos'} que ${esc(contra)}</span>`;
+}
+
+// gráfico de barras con líneas guía, monto máximo y tabla para leer los números exactos
+function grafico({ id, datos, etiqueta, accionBarra, resaltar, resumen }) {
+  const max = Math.max(1, ...datos.map((d) => d.total));
+  const pocas = datos.length <= 14;
+  const guias = [1, 0.5].map((f) => `<span class="guia" style="--y:${f * 100}%"><small>${corto(max * f)}</small></span>`).join('');
+  return `<div class="grafico ${pocas ? '' : 'grafico-denso'}" role="img" aria-label="${esc(resumen)}">
+    <div class="grafico-area">${guias}
+      <div class="barras">${datos.map((d, i) => {
+        const etq = etiqueta(d, i);
+        const tag = accionBarra && d.total ? 'button' : 'div';
+        const extra = tag === 'button' ? ` type="button" data-accion="${accionBarra}" data-n="${d.n}" aria-label="Ver ${esc(etq.largo)}"` : '';
+        return `<${tag} class="barra ${resaltar?.(d) ? 'hoy' : ''} ${d.futuro ? 'futuro' : ''}"${extra} title="${esc(etq.largo)} · ${clp(d.total)}">
+          <b>${pocas && d.total ? corto(d.total) : ''}</b><i style="--h:${(d.total / max) * 100}%;--i:${i}"></i><small>${esc(etq.corto)}</small></${tag}>`;
+      }).join('')}</div>
+    </div>
+  </div>`;
+}
+function tablaDatos(titulo, columnas, filas) {
+  return `<details class="tabla-datos"><summary>${esc(titulo)}</summary>
+    <table><thead><tr>${columnas.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+    <tbody>${filas.map((f) => `<tr>${f.map((c, i) => `<td${i ? ' class="n"' : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>
+  </details>`;
+}
+function segmentos(accion, actual, opciones, etiqueta) {
+  return `<div class="segmentos" role="group" aria-label="${esc(etiqueta)}">${opciones.map(([v, t]) =>
+    `<button type="button" data-accion="${accion}" data-valor="${v}" aria-pressed="${v === actual}">${esc(t)}</button>`).join('')}</div>`;
+}
+const encabezado = (texto, ayuda) => `<div class="grupo-titulo"><h2>${esc(texto)}</h2>${ayuda ? `<p>${esc(ayuda)}</p>` : ''}</div>`;
+function rankingPlatos(platos, vacio) {
+  if (!platos.length) return `<p class="subtitulo">${esc(vacio)}</p>`;
+  const max = Math.max(1, ...platos.map((p) => p.monto));
+  return `<ol class="ranking ranking-num">${platos.map((p) => `<li><span><b>${p.cantidad}×</b> ${esc(p.nombre)}</span><b>${clp(p.monto)}</b><span class="riel-barra"><i style="--w:${(p.monto / max) * 100}%"></i></span></li>`).join('')}</ol>`;
+}
+function bloqueMetodos(porMetodo, total) {
+  const efe = porMetodo.efectivo || 0;
+  const tar = porMetodo.tarjeta || 0;
+  const pctEfe = total ? Math.round((efe / total) * 100) : 0;
+  return `<div class="metodo-barra" role="img" aria-label="Efectivo ${pctEfe}%, tarjeta ${total ? 100 - pctEfe : 0}%"><i style="width:${pctEfe}%;background:var(--verde)"></i><i style="width:${total ? 100 - pctEfe : 0}%;background:var(--ambar-osc)"></i></div>
+    <div class="metodos-leyenda">
+      <span><i style="background:var(--verde)"></i>Efectivo <b>${clp(efe)}</b> <small>${pctEfe}%</small></span>
+      <span><i style="background:var(--ambar-osc)"></i>Tarjeta <b>${clp(tar)}</b> <small>${total ? 100 - pctEfe : 0}%</small></span>
+    </div>`;
+}
+
 /* =========================================================
-   DUEÑO · INGRESOS
+   DUEÑO · HOY
    ========================================================= */
 function vistaPanel() {
   const r = S.ingresos;
-  const cab = `<div class="barra-vista"><div>${titulo('Ingresos de hoy')}<div class="subtitulo">${new Date(ahora()).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })} · se actualiza solo con cada cobro</div></div></div>`;
-  if (!r) return cab + '<div class="vacio"><b>Cargando ingresos…</b></div>';
-  const efe = r.porMetodo.efectivo || 0;
-  const tar = r.porMetodo.tarjeta || 0;
-  const pctEfe = r.total ? Math.round((efe / r.total) * 100) : 0;
+  const cab = `<div class="barra-vista"><div>${titulo('Hoy')}<div class="subtitulo">${mayuscula(new Date(ahora()).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }))} · se actualiza solo con cada cobro</div></div></div>`;
+  if (!r) return cab + '<div class="vacio"><b>Cargando…</b></div>';
+  const diaSemana = new Date(r.semanaPasada.dia).toLocaleDateString('es-CL', { weekday: 'long' });
 
   const [hi] = S.turno.inicio.split(':').map(Number);
   const [hf] = S.turno.fin.split(':').map(Number);
   let desde = hi; let hasta = hf;
   r.porHora.forEach((v, h) => { if (v) { desde = Math.min(desde, h); hasta = Math.max(hasta, h); } });
   const horas = [];
-  for (let h = desde; h <= hasta; h++) horas.push({ h, v: r.porHora[h] });
-  const maxH = Math.max(1, ...horas.map((x) => x.v));
-  const maxD = Math.max(1, ...r.dias.map((d) => d.total));
-  const maxP = Math.max(1, ...r.platosTop.map((p) => p.monto));
-  const maxM = Math.max(1, ...r.porMozo.map((p) => p.monto));
-  const mesas = S.datos.mesas;
+  for (let h = desde; h <= hasta; h++) horas.push({ n: h, total: r.porHora[h] });
+  const horaActual = new Date(ahora()).getHours();
+  const mejorHora = horas.reduce((a, b) => (b.total > a.total ? b : a), { total: 0 });
 
   return `<div class="dueno">${cab}
     <div class="tarjetas">
-      <div class="tarjeta placa grande"><small>Total cobrado hoy</small><strong>${odo('ing-total', r.total, true)}</strong><span>${r.cuentas} cuenta${r.cuentas === 1 ? '' : 's'} cobrada${r.cuentas === 1 ? '' : 's'}</span></div>
-      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odo('ing-prom', r.promedio, true)}</strong><span>por mesa atendida</span></div>
-      <div class="tarjeta placa"><small>En curso ahora</small><strong>${odo('ing-curso', r.enCurso.total, true)}</strong><span>${r.enCurso.mesas} mesa${r.enCurso.mesas === 1 ? '' : 's'} sin cobrar todavía</span></div>
-      <div class="tarjeta placa"><small>Efectivo y tarjeta</small>
-        <div class="metodo-barra" role="img" aria-label="Efectivo ${pctEfe}%, tarjeta ${100 - pctEfe}%"><i style="width:${pctEfe}%;background:var(--verde)"></i><i style="width:${r.total ? 100 - pctEfe : 0}%;background:var(--ambar-osc)"></i></div>
-        <span><b style="color:var(--verde)">Efectivo ${clp(efe)}</b> · <b style="color:var(--ambar-osc)">Tarjeta ${clp(tar)}</b></span></div>
+      <div class="tarjeta placa grande"><small>Cobrado hoy</small><strong>${odo('ing-total', r.total, true)}</strong>
+        <span>${plural(r.cuentas, 'cuenta cobrada', 'cuentas cobradas')}</span>
+        ${variacion(r.total, r.semanaPasada.total, `el ${diaSemana} pasado a esta hora`)}</div>
+      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odo('ing-prom', r.promedio, true)}</strong><span>lo que gasta cada mesa</span></div>
+      <div class="tarjeta placa"><small>Por cobrar ahora</small><strong>${odo('ing-curso', r.enCurso.total, true)}</strong><span>${plural(r.enCurso.mesas, 'mesa abierta', 'mesas abiertas')}</span></div>
     </div>
-    ${tarjetasTiempo(r.tiemposHoy)}
+
+    ${encabezado('Cómo va el día', 'Cuándo se vende más y qué pasa en el salón ahora mismo.')}
     <div class="rejilla-2">
       <section class="panel placa"><h3>Ventas por hora</h3>
-        <div class="barras">${horas.map((x, i) => `<div class="barra" title="${x.h}:00 · ${clp(x.v)}"><b>${x.v ? `${Math.round(x.v / 1000)}k` : ''}</b><i style="--h:${(x.v / maxH) * 100}%;--i:${i}"></i><small>${x.h}h</small></div>`).join('')}</div>
+        <p class="panel-ayuda">${mejorHora.total ? `La hora más fuerte fue <b>${mejorHora.n}:00</b> con ${clp(mejorHora.total)}.` : 'Todavía no hay cobros hoy.'}</p>
+        ${grafico({ datos: horas, etiqueta: (d) => ({ corto: `${d.n}h`, largo: `${d.n}:00 a ${d.n + 1}:00` }), resaltar: (d) => d.n === horaActual,
+          resumen: `Ventas por hora de hoy. Máximo ${corto(mejorHora.total)} a las ${mejorHora.n}:00.` })}
+        <p class="nota-grafico"><i class="punto-hoy"></i> En rojo, la hora actual.</p>
       </section>
-      <section class="panel placa"><h3>Últimos 7 días</h3>
-        <div class="barras">${r.dias.map((d, i) => `<div class="barra ${i === 6 ? 'hoy' : ''}" title="${clp(d.total)}"><b>${d.total ? `${Math.round(d.total / 1000)}k` : ''}</b><i style="--h:${(d.total / maxD) * 100}%;--i:${i}"></i><small>${i === 6 ? 'Hoy' : new Date(d.dia).toLocaleDateString('es-CL', { weekday: 'short' })}</small></div>`).join('')}</div>
-      </section>
-    </div>
-    <div class="rejilla-2">
-      <section class="panel placa"><h3>Platos más vendidos hoy</h3>
-        ${r.platosTop.length ? `<ol class="ranking">${r.platosTop.map((p) => `<li><span><b>${p.cantidad}×</b> ${esc(p.nombre)}</span><b>${clp(p.monto)}</b><span class="riel-barra"><i style="--w:${(p.monto / maxP) * 100}%"></i></span></li>`).join('')}</ol>` : '<p class="subtitulo">Aún no hay ventas cobradas hoy.</p>'}
-      </section>
-      <section class="panel placa"><h3>Ventas por mozo</h3>
-        ${r.porMozo.length ? `<ol class="ranking">${r.porMozo.map((p) => `<li><span>${esc(p.nombre || 'Sin nombre')} <small class="subtitulo">· ${p.mesas} mesa${p.mesas === 1 ? '' : 's'}</small></span><b>${clp(p.monto)}</b><span class="riel-barra"><i style="--w:${(p.monto / maxM) * 100}%"></i></span></li>`).join('')}</ol>` : '<p class="subtitulo">Aún no hay ventas cobradas hoy.</p>'}
-      </section>
-    </div>
-    <div class="rejilla-2">
       <section class="panel placa"><h3>Mesas en este momento</h3>
-        <div class="mini-mesas">${mesas.map((m) => { const e = estadoMesa(m); return `<div class="mini-mesa ${e.clase}" ${e.attrs}><b>${m.numero}</b><small>${m.cuenta_id ? clp(m.total) : 'Libre'}</small></div>`; }).join('')}</div>
+        <p class="panel-ayuda">Monto de lo pedido en cada mesa que aún no paga.</p>
+        <div class="mini-mesas">${S.datos.mesas.map((m) => { const e = estadoMesa(m); return `<div class="mini-mesa ${e.clase}" ${e.attrs}><b>${m.numero}</b><small>${m.cuenta_id ? clp(m.total) : 'Libre'}</small></div>`; }).join('')}</div>
+        ${LEYENDA}
       </section>
-      <section class="panel placa"><h3>Últimos cobros</h3>
-        ${r.pagadas.length ? `<ul class="ventas-lista" style="max-height:260px">${r.pagadas.map((c) => `<li><span>${hora(c.pagada_en)} · Mesa ${c.mesa} · ${METODOS[c.metodo_pago]?.t || ''}${c.cajero ? ` · ${esc(c.cajero)}` : ''}</span><b>${clp(c.total)}</b></li>`).join('')}</ul>` : '<p class="subtitulo">Todavía no se cobra ninguna mesa hoy.</p>'}
+    </div>
+
+    ${encabezado('Detalle de hoy', 'Lo que más se vendió, cómo pagaron y cada cobro.')}
+    <div class="rejilla-2">
+      <section class="panel placa"><h3>Platos más vendidos</h3>${rankingPlatos(r.platosTop, 'Aún no hay ventas cobradas hoy.')}</section>
+      <section class="panel placa"><h3>Cómo pagaron</h3>${bloqueMetodos(r.porMetodo, r.total)}
+        <h3 class="h3-sec">Últimos cobros</h3>
+        ${r.pagadas.length ? `<ul class="ventas-lista" style="max-height:240px">${r.pagadas.map((c) => `<li><span>${hora(c.pagada_en)} · Mesa ${c.mesa} · ${METODOS[c.metodo_pago]?.t || ''}${c.cajero ? ` · ${esc(c.cajero)}` : ''}</span><b>${clp(c.total)}</b></li>`).join('')}</ul>` : '<p class="subtitulo">Todavía no se cobra ninguna mesa hoy.</p>'}
       </section>
+    </div>
+    <p class="pie-dueno">¿Quieres ver meses o años anteriores? Entra a <a href="#historial">Ingresos</a>. ¿Cómo trabaja cada uno? Mira <a href="#rendimiento">Rendimiento</a>.</p>
+  </div>`;
+}
+
+/* =========================================================
+   DUEÑO · INGRESOS (mes y año, guardado para siempre)
+   ========================================================= */
+function vistaHistorial() {
+  const h = S.hist;
+  const r = S.historial;
+  const esMes = h.tipo === 'mes';
+  const nombre = esMes ? `${mayuscula(MESES[h.mes - 1])} ${h.anio}` : String(h.anio);
+  const hoy = new Date(ahora());
+  const enElFuturo = esMes ? (h.anio > hoy.getFullYear() || (h.anio === hoy.getFullYear() && h.mes >= hoy.getMonth() + 1)) : h.anio >= hoy.getFullYear();
+  const primerAnio = r?.primerAnio ?? hoy.getFullYear();
+  const enElPasado = esMes ? (h.anio < primerAnio || (h.anio === primerAnio && h.mes <= 1)) : h.anio <= primerAnio;
+  const cab = `<div class="barra-vista"><div>${titulo('Ingresos')}<div class="subtitulo">Todo lo cobrado queda guardado. Elige un mes o un año para verlo y compararlo.</div></div>
+    <div class="controles-periodo">
+      ${segmentos('hist-tipo', h.tipo, [['mes', 'Por mes'], ['anio', 'Por año']], 'Ver por')}
+      <div class="navegar-periodo">
+        <button class="btn btn-sec" type="button" data-accion="hist-mover" data-paso="-1" aria-label="${esMes ? 'Mes' : 'Año'} anterior" ${enElPasado ? 'disabled' : ''}>‹</button>
+        <b>${esc(nombre)}</b>
+        <button class="btn btn-sec" type="button" data-accion="hist-mover" data-paso="1" aria-label="${esMes ? 'Mes' : 'Año'} siguiente" ${enElFuturo ? 'disabled' : ''}>›</button>
+      </div>
+    </div></div>`;
+  const listo = r && r.tipo === h.tipo && r.anio === h.anio && (!esMes || r.mes === h.mes);
+  if (!listo) return `<div class="dueno">${cab}<div class="vacio"><b>Cargando ${esc(nombre)}…</b></div></div>`;
+
+  const unidad = esMes ? 'día' : 'mes';
+  const contra = esMes ? (r.anterior.parcial ? 'el mes anterior a esta fecha' : 'el mes anterior') : (r.anterior.parcial ? 'el año anterior a esta fecha' : 'el año anterior');
+  const etiqueta = esMes
+    ? (d) => ({ corto: String(d.n), largo: new Date(d.desde).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }) })
+    : (d) => ({ corto: MESES_CORTOS[d.n - 1], largo: `${mayuscula(MESES[d.n - 1])} ${r.anio}` });
+  const esHoy = (d) => (esMes ? new Date(d.desde).toDateString() === hoy.toDateString() : r.enCurso && d.n === hoy.getMonth() + 1);
+  const mejor = r.mejor ? etiqueta(r.mejor).largo : null;
+  const filas = r.serie.filter((d) => !d.futuro).map((d) => [esc(mayuscula(etiqueta(d).largo)), d.cuentas, d.cuentas ? clp(Math.round(d.total / d.cuentas)) : '—', clp(d.total)]);
+
+  return `<div class="dueno">${cab}
+    <div class="tarjetas">
+      <div class="tarjeta placa grande"><small>Total ${esMes ? 'del mes' : 'del año'}${r.enCurso ? ' hasta hoy' : ''}</small><strong>${odo(`hist-total-${h.tipo}`, r.total, true)}</strong>
+        <span>${plural(r.cuentas, 'cuenta cobrada', 'cuentas cobradas')}</span>
+        ${variacion(r.total, r.anterior.total, contra)}</div>
+      <div class="tarjeta placa"><small>Promedio por ${unidad}</small><strong>${odo(`hist-unidad-${h.tipo}`, r.promedioPorUnidad, true)}</strong><span>${r.enCurso ? `contando hasta hoy` : `en ${esMes ? 'los días del mes' : 'los 12 meses'}`}</span></div>
+      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odo(`hist-ticket-${h.tipo}`, r.promedio, true)}</strong><span>lo que gasta cada mesa</span></div>
+      <div class="tarjeta placa"><small>Mejor ${unidad}</small><strong class="texto-tarjeta">${mejor ? esc(mayuscula(mejor)) : '—'}</strong><span>${r.mejor ? clp(r.mejor.total) : 'Sin ventas todavía'}</span></div>
+    </div>
+
+    <section class="panel placa">
+      <h3>Ventas por ${unidad}</h3>
+      <p class="panel-ayuda">${esMes ? 'Cada barra es un día del mes.' : 'Cada barra es un mes. <b>Toca un mes</b> para ver sus días.'}${r.anterior.completo ? ` ${esMes ? 'El mes' : 'El año'} anterior completo sumó ${clp(r.anterior.completo)}.` : ''}</p>
+      ${grafico({ datos: r.serie, etiqueta, resaltar: esHoy, accionBarra: esMes ? null : 'hist-abrir-mes',
+        resumen: `Ventas por ${unidad} de ${r.nombre}. Total ${clp(r.total)}.${mejor ? ` Mejor ${unidad}: ${mejor}.` : ''}` })}
+      <p class="nota-grafico"><i class="punto-hoy"></i> En rojo, ${esMes ? 'hoy' : 'el mes actual'}.</p>
+      ${tablaDatos(`Ver los números de cada ${unidad}`, [mayuscula(unidad), 'Cuentas', 'Ticket', 'Total'], filas)}
+    </section>
+
+    <div class="rejilla-2">
+      <section class="panel placa"><h3>Cómo pagaron</h3>${bloqueMetodos(r.porMetodo, r.total)}</section>
+      <section class="panel placa"><h3>Platos más vendidos ${esMes ? 'del mes' : 'del año'}</h3>${rankingPlatos(r.platosTop, `No hay ventas en ${r.nombre}.`)}</section>
+    </div>
+    <div class="acciones-pie">
+      <button class="btn btn-sec" type="button" data-accion="hist-csv" ${r.cuentas ? '' : 'disabled'}>Descargar ${esc(nombre)} en Excel (CSV)</button>
+      <span class="subtitulo">Los datos se guardan en el sistema y en los respaldos diarios.</span>
     </div>
   </div>`;
 }
 
-function tarjetasTiempo(t) {
-  if (!t) return '';
-  const tarjeta = (titulo, valor, meta, que) => {
-    const estado = valor == null ? '' : valor <= meta ? 'a-tiempo' : 'pasado';
-    return `<div class="tarjeta placa tiempo ${estado}"><small>${titulo}</small>
-      <strong>${valor == null ? '—' : `${String(valor).replace('.', ',')}<em> min</em>`}</strong>
-      <span>${valor == null ? `Sin datos hoy · meta ${meta} min` : `${valor <= meta ? 'Dentro de la meta' : 'Sobre la meta'} de ${meta} min ${que}`}</span></div>`;
-  };
-  return `<div class="tarjetas tarjetas-tiempo">
-    ${tarjeta('Cocina · promedio de hoy', t.cocina, t.meta.cocina, 'por boleto')}
-    ${tarjeta('Mozo · promedio de hoy', t.mozo, t.meta.mozo, 'hasta la mesa')}
-    <div class="tarjeta placa tiempo-ayuda"><small>Metas de tiempo</small><span>Cámbialas en <a href="#personal">Personal → Tiempos de entrega</a>.</span></div>
+function descargarHistorialCsv() {
+  const r = S.historial;
+  if (!r) return;
+  const esMes = r.tipo === 'mes';
+  const lineas = [[esMes ? 'Día' : 'Mes', 'Cuentas cobradas', 'Total (CLP)']];
+  for (const d of r.serie) {
+    if (d.futuro) continue;
+    const f = esMes ? new Date(d.desde).toLocaleDateString('es-CL') : `${mayuscula(MESES[d.n - 1])} ${r.anio}`;
+    lineas.push([f, d.cuentas, d.total]);
+  }
+  lineas.push(['Total', r.cuentas, r.total]);
+  const csv = '﻿' + lineas.map((l) => l.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `ingresos-${esMes ? `${r.anio}-${String(r.mes).padStart(2, '0')}` : r.anio}.csv`;
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+/* =========================================================
+   DUEÑO · RENDIMIENTO DEL EQUIPO
+   ========================================================= */
+const PERIODOS = { hoy: 'hoy', semana: 'esta semana', mes: 'este mes' };
+const MEDALLAS = ['1.º', '2.º', '3.º'];
+function tablaEquipo({ titulo: tit, ayuda, lista, columnas, vacio }) {
+  if (!lista.length) return `<section class="panel placa equipo"><h3>${esc(tit)}</h3><p class="subtitulo">${esc(vacio)}</p></section>`;
+  // el mejor valor de cada columna se marca con texto, no solo con color
+  const mejores = columnas.map((c) => {
+    const vals = lista.map((x) => c.valor(x)).filter((v) => v != null);
+    if (!vals.length || lista.length < 2) return null;
+    return c.menorEsMejor ? Math.min(...vals) : Math.max(...vals);
+  });
+  const lider = lista.find((x) => x.activo); // el destacado es alguien que sigue en el equipo
+  return `<section class="panel placa equipo">
+    <div class="equipo-cab"><h3>${esc(tit)}</h3><p class="panel-ayuda">${esc(ayuda)}</p></div>
+    ${lider && lista.length > 1 ? `<div class="lider"><span class="lider-medalla" aria-hidden="true">${icono('rendimiento')}</span><div><small>Mejor ${esc(PERIODOS[S.rendPeriodo])}</small><b>${esc(lider.nombre)}</b></div><strong>${lider.puntaje}<em> / 100</em></strong></div>` : ''}
+    <div class="tabla-scroll"><table class="comparar">
+      <thead><tr><th>Puesto</th><th>Trabajador</th><th>Puntaje</th>${columnas.map((c) => `<th>${esc(c.titulo)}</th>`).join('')}</tr></thead>
+      <tbody>${lista.map((x) => `<tr class="${x.puesto === 1 && lista.length > 1 ? 'primero' : ''}">
+        <td class="puesto">${MEDALLAS[x.puesto - 1] || `${x.puesto}.º`}</td>
+        <td class="quien">${esc(x.nombre)}${x.activo ? '' : ' <small>(ya no trabaja)</small>'}</td>
+        <td class="puntaje"><span class="puntaje-barra" aria-hidden="true"><i style="--w:${x.puntaje}%"></i></span><b>${x.puntaje}</b></td>
+        ${columnas.map((c, k) => {
+          const v = c.valor(x);
+          const mejor = v != null && mejores[k] != null && v === mejores[k];
+          return `<td class="n ${mejor ? 'mejor' : ''}">${v == null ? '<span class="sin-dato">Sin datos</span>' : c.formato(v)}${mejor ? '<small class="mejor-etq">mejor</small>' : ''}</td>`;
+        }).join('')}
+      </tr>`).join('')}</tbody>
+    </table></div>
+  </section>`;
+}
+function vistaRendimiento() {
+  const r = S.rendimiento;
+  const cab = `<div class="barra-vista"><div>${titulo('Rendimiento')}<div class="subtitulo">Compara a cada trabajador con los de su mismo cargo para ver quién rinde mejor.</div></div>
+    ${segmentos('rend-periodo', S.rendPeriodo, [['hoy', 'Hoy'], ['semana', 'Esta semana'], ['mes', 'Este mes']], 'Período')}</div>`;
+  if (!r || r.periodo !== S.rendPeriodo) return `<div class="dueno">${cab}<div class="vacio"><b>Cargando…</b></div></div>`;
+  const pct = (v) => `${v}%`;
+  const minutos = (v) => `${String(v).replace('.', ',')} min`;
+  return `<div class="dueno">${cab}
+    <details class="placa explica">
+      <summary>¿Cómo se calcula el puntaje?</summary>
+      <ul>
+        <li><b>Mozos:</b> mitad por lo que vendió (comparado con el que más vendió) y mitad por puntualidad: qué parte de los platos llevó a la mesa en ${minutos(r.meta.mozo)} o menos.</li>
+        <li><b>Cocina:</b> mitad por los platos que preparó (comparado con el que más preparó) y mitad por puntualidad: qué parte de los boletos salió en ${minutos(r.meta.cocina)} o menos.</li>
+        <li><b>Caja:</b> según las cuentas que cobró, comparado con quien más cobró.</li>
+        <li>El puntaje va de 0 a 100. Solo se compara a personas del mismo cargo. Las metas de tiempo se cambian en <a href="#personal">Personal</a>.</li>
+      </ul>
+    </details>
+    ${tablaEquipo({ titulo: 'Mozos', ayuda: 'Ventas, mesas atendidas y rapidez para llevar el plato listo a la mesa.', lista: r.mozos, vacio: `Ningún mozo tomó pedidos ${PERIODOS[r.periodo]}.`,
+      columnas: [
+        { titulo: 'Vendió', valor: (x) => x.ventas, formato: clp },
+        { titulo: 'Mesas', valor: (x) => x.mesas, formato: String },
+        { titulo: 'Ticket promedio', valor: (x) => x.ticket || null, formato: clp },
+        { titulo: 'Tarda en llevar', valor: (x) => x.espera, formato: minutos, menorEsMejor: true },
+        { titulo: 'A tiempo', valor: (x) => x.puntualidad, formato: pct },
+      ] })}
+    ${tablaEquipo({ titulo: 'Cocina', ayuda: 'Boletos y platos preparados, y cuánto tarda cada boleto desde que llega hasta que sale.', lista: r.cocina, vacio: `Nadie de cocina despachó boletos ${PERIODOS[r.periodo]}.`,
+      columnas: [
+        { titulo: 'Platos', valor: (x) => x.platos, formato: String },
+        { titulo: 'Boletos', valor: (x) => x.boletos, formato: String },
+        { titulo: 'Tarda por boleto', valor: (x) => x.prep, formato: minutos, menorEsMejor: true },
+        { titulo: 'A tiempo', valor: (x) => x.puntualidad, formato: pct },
+      ] })}
+    ${tablaEquipo({ titulo: 'Caja', ayuda: 'Cuentas cobradas y monto total.', lista: r.caja, vacio: `No se cobró ninguna cuenta ${PERIODOS[r.periodo]}.`,
+      columnas: [
+        { titulo: 'Cobros', valor: (x) => x.cobros, formato: String },
+        { titulo: 'Monto', valor: (x) => x.monto, formato: clp },
+        { titulo: 'Efectivo', valor: (x) => x.efectivo, formato: String },
+        { titulo: 'Tarjeta', valor: (x) => x.tarjeta, formato: String },
+      ] })}
   </div>`;
 }
 
@@ -1523,6 +1733,36 @@ document.addEventListener('click', async (e) => {
       }
       break;
     case 'volver-entrada': pantallaEntrada('entrar'); break;
+    // dueño · ingresos por mes / año
+    case 'hist-tipo': {
+      if (el.dataset.valor === S.hist.tipo) break;
+      S.hist.tipo = el.dataset.valor;
+      render(); refrescar();
+      break;
+    }
+    case 'hist-mover': {
+      const paso = Number(el.dataset.paso);
+      if (S.hist.tipo === 'anio') S.hist.anio += paso;
+      else {
+        const d = new Date(S.hist.anio, S.hist.mes - 1 + paso, 1);
+        S.hist.anio = d.getFullYear(); S.hist.mes = d.getMonth() + 1;
+      }
+      render(); refrescar();
+      break;
+    }
+    case 'hist-abrir-mes': {
+      S.hist = { tipo: 'mes', anio: S.hist.anio, mes: Number(el.dataset.n) };
+      render(); refrescar();
+      window.scrollTo({ top: 0, behavior: reducido() ? 'auto' : 'smooth' });
+      break;
+    }
+    case 'hist-csv': descargarHistorialCsv(); break;
+    case 'rend-periodo': {
+      if (el.dataset.valor === S.rendPeriodo) break;
+      S.rendPeriodo = el.dataset.valor;
+      render(); refrescar();
+      break;
+    }
     case 'modo-entrada': {
       const nombreEscrito = $('#form-entrada [name=nombre]')?.value || '';
       if (el.dataset.modo !== modoEntrada.modo) pantallaEntrada(el.dataset.modo, '', nombreEscrito);
