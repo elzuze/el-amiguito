@@ -140,9 +140,9 @@ function estadoMesa(m) {
   return { clase: '', attrs: '' };
 }
 const LEYENDA = `<div class="leyenda">
-  <span><i style="background:#FBEFB8"></i>Esperando su plato</span>
-  <span><i style="background:#D93A22"></i>Espera larga</span>
-  <span><i style="background:#CFE6B4"></i>Plato entregado</span>
+  <span><i style="background:#3A3018"></i>Esperando su plato</span>
+  <span><i style="background:#8E2B1F"></i>Espera larga</span>
+  <span><i style="background:#22301A"></i>Plato entregado</span>
   <span><i style="background:var(--papel)"></i>Libre o ya pagó</span>
 </div>`;
 
