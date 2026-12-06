@@ -23,17 +23,17 @@
   --arcilla: var(--oro);
   --arcilla-osc: var(--oro-claro);   /* se usa como color de enlaces y cifras */
   --arcilla-clara: #2E2617;
-  --ambar: #D2A24A;
+  --ambar: #BF9A55;
   --ambar-osc: #9C7630;
   --ambar-claro: #33291A;    /* fondo de avisos */
   --ambar-texto: #EBCB88;    /* texto sobre ese fondo */
   --rojo: #B0473C;
-  --rojo-osc: #EE9A8E;       /* rojo para texto sobre fondo oscuro */
+  --rojo-osc: #DDA096;       /* rojo para texto sobre fondo oscuro */
   --rojo-claro: #3A1D19;
-  --verde: #5B7A40;
-  --verde-osc: #B3D093;      /* verde para texto sobre fondo oscuro */
+  --verde: #56704A;
+  --verde-osc: #AFC39C;      /* verde para texto sobre fondo oscuro */
   --verde-claro: #1F2A18;
-  --amarillo: #E3B94E;
+  --amarillo: var(--oro);
   --en-color: #FBF6EC;       /* texto sobre botones de color */
   --sobre-oro: #1A140C;      /* texto sobre el dorado */
   --destacado: #241E16;      /* tarjetas protagonistas (total del día, líder) */
@@ -183,8 +183,8 @@ img { display: block; max-width: 100%; }
 .usuario-datos b { font-size: 15px; color: var(--crema); }
 .usuario-datos small { font-size: 12.5px; color: var(--ambar); }
 .conexion { width: 10px; height: 10px; border-radius: 50%; background: var(--ambar); flex: none; }
-.conexion.ok { background: #8DC85A; box-shadow: 0 0 8px #8DC85A; }
-.conexion.mal { background: #E2553F; box-shadow: 0 0 8px #E2553F; }
+.conexion.ok { background: #7E9A68; }
+.conexion.mal { background: #B8665A; }
 .btn-salir { min-height: 44px; padding: 0 14px; border-radius: 3px; border: 2px solid rgba(246,231,200,.3); background: transparent; color: var(--crema); font-weight: 500; display: flex; align-items: center; gap: 6px; }
 
 .vista { padding: 22px 20px 40px; max-width: 1500px; margin: 0 auto; }
@@ -239,7 +239,7 @@ img { display: block; max-width: 100%; }
 .etq { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 3px; font-size: 14px; font-weight: 500; white-space: nowrap; background: var(--crema-2); color: var(--tinta-2); }
 .etq-alergia { background: var(--rojo-claro); color: var(--rojo-osc); }
 .etq-aviso { background: var(--ambar-claro); color: var(--ambar-texto); }
-.etq-ninos { background: var(--amarillo); color: var(--tinta); }
+.etq-ninos { background: var(--arcilla-clara); color: var(--oro-claro); }
 
 .estado-pill { display: inline-block; padding: 3px 10px; border-radius: 3px; font-size: 13px; font-weight: 500; }
 .e-pendiente { background: var(--crema-2); color: var(--tinta-2); }
@@ -313,7 +313,7 @@ label.chip:has(input:focus-visible) { outline: 3px solid var(--ambar); outline-o
 .mesa-marcas { position: absolute; top: 8px; right: 8px; left: 8px; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
 .mesa-marcas .etq { font-size: 13px; padding: 2px 7px; }
 .mesa:has(.mesa-marcas .etq:nth-child(3)) { padding-top: 34px; }
-.marca-listo { background: var(--verde); color: var(--en-color); animation: latido 1.8s ease-in-out infinite; }
+.marca-listo { background: var(--verde); color: var(--en-color); }
 .marca-borrador { background: var(--crema-2); color: var(--oro-claro); }
 .marca-tiempo { background: rgba(19, 16, 13, .75); color: var(--tinta); }
 @keyframes latido { 50% { transform: scale(1.08); } }
@@ -546,7 +546,7 @@ button.barra:focus-visible { outline: 3px solid var(--ambar); outline-offset: 1p
 .grafico-denso .barras { gap: 3px; }
 .grafico-denso .barra:nth-child(even) small { visibility: hidden; }
 .vista.entrada .barra i { animation: crecer 1.1s var(--suave) both; animation-delay: calc(var(--i) * 45ms + 200ms); }
-.barra.hoy i { background: linear-gradient(180deg, #D8344A, var(--rojo)); }
+.barra.hoy i { background: linear-gradient(180deg, #C0766A, var(--rojo)); }
 .barra small { align-self: end; font-size: 12px; font-weight: 500; color: var(--tinta-3); white-space: nowrap; }
 .barra b { align-self: end; font-size: 12px; font-weight: 600; color: var(--tinta-2); white-space: nowrap; }
 @keyframes crecer { from { transform: scaleY(0); } }
@@ -576,7 +576,7 @@ button.barra:focus-visible { outline: 3px solid var(--ambar); outline-offset: 1p
 .cargo-mozo { background: var(--ambar-claro); color: var(--ambar-texto); }
 .cargo-cocina { background: var(--rojo-claro); color: var(--rojo-osc); }
 .cargo-caja { background: var(--verde-claro); color: var(--verde-osc); }
-.punto { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #5FA23A; margin-right: 4px; }
+.punto { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #7E9A68; margin-right: 4px; }
 .seccion-carta > header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .seccion-carta > header h3 { font-size: 30px; }
 .seccion-carta > header .acciones-sec { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; }
@@ -632,7 +632,7 @@ button.barra:focus-visible { outline: 3px solid var(--ambar); outline-offset: 1p
 /* ---------- avisos ---------- */
 .toasts { position: fixed; top: 92px; right: 16px; z-index: 80; display: flex; flex-direction: column; gap: 10px; align-items: flex-end; pointer-events: none; }
 .toast { pointer-events: auto; max-width: min(500px, calc(100vw - 32px)); padding: 16px 20px; font-size: 18px; line-height: 1.35; border-radius: 3px; background: var(--papel-alto); color: var(--tinta); font-weight: 500; box-shadow: 0 0 0 1px var(--linea), var(--sombra-alta); border-left: 4px solid var(--oro); animation: toast-entra .5s var(--suave) both; }
-.toast.ok { border-left-color: #8DC85A; }
+.toast.ok { border-left-color: #7E9A68; }
 .toast.error { border-left-color: var(--rojo); background: #3A1A15; }
 .toast.sale { animation: toast-sale .3s var(--estado) both; }
 @keyframes toast-entra { from { opacity: 0; transform: translateX(24px) scale(.98); } }
@@ -784,7 +784,7 @@ html, .secciones, .riel-pista, .bandeja-fila, .boleto-col, .modal-caja, .tabla-s
 .leyenda i { border: 1px solid rgba(242, 234, 219, .25); }
 .cant button { color: var(--tinta); }
 .interruptor i::after { background: var(--tinta); }
-.punto { background: #7DB356; }
+.punto { background: #7E9A68; }
 .recibo-cab h3 { font-style: italic; font-weight: 500; color: var(--oro-claro); }
 @media (hover: hover) { .plato:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--oro), 0 14px 30px -16px rgba(4, 3, 1, .9); } }
 
@@ -894,8 +894,8 @@ html, .secciones, .riel-pista, .bandeja-fila, .boleto-col, .modal-caja, .tabla-s
 .modal-cuerpo .grupo-titulo { margin: 0 0 8px; }
 /* el estado se nota de un vistazo: franja de color arriba de la mesa */
 .mesa.estado-esperando, .cuenta-btn.estado-esperando { box-shadow: inset 0 3px 0 var(--ambar), var(--placa); }
-.mesa.estado-caliente, .cuenta-btn.estado-caliente { box-shadow: inset 0 3px 0 #E06A5A, var(--placa); }
-.mesa.estado-entregada, .cuenta-btn.estado-entregada { box-shadow: inset 0 3px 0 #8DBF63, var(--placa); }
+.mesa.estado-caliente, .cuenta-btn.estado-caliente { box-shadow: inset 0 3px 0 #B8665A, var(--placa); }
+.mesa.estado-entregada, .cuenta-btn.estado-entregada { box-shadow: inset 0 3px 0 #7E9A68, var(--placa); }
 .cuenta-btn[aria-pressed="true"][class*="estado-"] { box-shadow: 0 0 0 3px var(--oro), var(--placa); }
 
 /* ---------- movimiento más pausado ---------- */
@@ -963,7 +963,7 @@ html, .secciones, .riel-pista, .bandeja-fila, .boleto-col, .modal-caja, .tabla-s
   .btn-texto:hover { color: var(--tinta); text-decoration-color: var(--oro); }
   .mesa:hover, .cuenta-btn:hover { transform: translateY(-3px); box-shadow: 0 0 0 1px var(--oro-osc), 0 18px 30px -18px rgba(4, 3, 1, .95); }
   .mesa.estado-esperando:hover, .cuenta-btn.estado-esperando:hover { box-shadow: inset 0 3px 0 var(--ambar), 0 0 0 1px var(--oro-osc), 0 18px 30px -18px rgba(4, 3, 1, .95); }
-  .mesa.estado-entregada:hover, .cuenta-btn.estado-entregada:hover { box-shadow: inset 0 3px 0 #8DBF63, 0 0 0 1px var(--oro-osc), 0 18px 30px -18px rgba(4, 3, 1, .95); }
+  .mesa.estado-entregada:hover, .cuenta-btn.estado-entregada:hover { box-shadow: inset 0 3px 0 #7E9A68, 0 0 0 1px var(--oro-osc), 0 18px 30px -18px rgba(4, 3, 1, .95); }
   .plato:hover:not(:disabled) { transform: translateY(-3px); }
   .chip:hover, .metodo:hover:not([aria-pressed="true"]), .seccion:hover:not([aria-pressed="true"]), .interruptor:hover { border-color: var(--oro-osc); }
   .seccion:hover:not([aria-pressed="true"]), .metodo:hover:not([aria-pressed="true"]) { background: var(--papel-alto); }
