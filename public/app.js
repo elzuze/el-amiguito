@@ -330,6 +330,10 @@ function confirmar(tituloTxt, mensaje, textoSi = 'Sí, continuar', peligro = fal
 function bienvenida() {
   return new Promise((resolve) => {
     const capa = $('#bienvenida');
+    // la bienvenida se muestra una sola vez por sesión del navegador; al recargar o volver, la app aparece de inmediato
+    let vista = false;
+    try { vista = sessionStorage.getItem('bienvenida') === '1'; sessionStorage.setItem('bienvenida', '1'); } catch { /* sin almacenamiento */ }
+    if (vista || !capa) { capa?.remove(); return resolve(); }
     $$('[data-split]', capa).forEach((el, n) => {
       el.classList.add('split', 'animar');
       el.style.setProperty('--base', n === 0 ? '0ms' : '650ms');
@@ -340,11 +344,11 @@ function bienvenida() {
       if (listo) return;
       listo = true;
       capa.classList.add('sale');
-      setTimeout(() => { capa.remove(); }, 1300);
+      setTimeout(() => { capa.remove(); }, 450);
       resolve();
     };
     capa.addEventListener('click', salir);
-    setTimeout(salir, reducido() ? 300 : 4300);
+    setTimeout(salir, reducido() ? 300 : 3000);
   });
 }
 
@@ -602,8 +606,8 @@ function grafico({ id, datos, etiqueta, accionBarra, resaltar, resumen }) {
 }
 function tablaDatos(titulo, columnas, filas) {
   return `<details class="tabla-datos"><summary>${esc(titulo)}</summary>
-    <table><thead><tr>${columnas.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
-    <tbody>${filas.map((f) => `<tr>${f.map((c, i) => `<td${i ? ' class="n"' : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    <div class="tabla-scroll"><table><thead><tr>${columnas.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+    <tbody>${filas.map((f) => `<tr>${f.map((c, i) => `<td${i ? ' class="n"' : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
   </details>`;
 }
 function segmentos(accion, actual, opciones, etiqueta) {
