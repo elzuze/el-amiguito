@@ -140,9 +140,9 @@ function estadoMesa(m) {
   return { clase: '', attrs: '' };
 }
 const LEYENDA = `<div class="leyenda">
-  <span><i style="background:#3A3018"></i>Esperando su plato</span>
+  <span><i style="background:#4A3A14"></i>Esperando su plato</span>
   <span><i style="background:#8E2B1F"></i>Espera larga</span>
-  <span><i style="background:#22301A"></i>Plato entregado</span>
+  <span><i style="background:#29401D"></i>Plato entregado</span>
   <span><i style="background:var(--papel)"></i>Libre o ya pagó</span>
 </div>`;
 
@@ -304,7 +304,7 @@ function cerrarModal() {
   if (!m.hidden && !reducido()) {
     m.classList.add('cerrando');
     clearTimeout(cierreModal);
-    cierreModal = setTimeout(() => { m.hidden = true; m.classList.remove('cerrando'); }, 240);
+    cierreModal = setTimeout(() => { m.hidden = true; m.classList.remove('cerrando'); }, 400);
   } else m.hidden = true;
   document.body.style.overflow = '';
   S.modalPlato = null;
@@ -544,12 +544,12 @@ function render() {
     void vista.offsetWidth;
     vista.classList.add('entrada');
     clearTimeout(render.t);
-    render.t = setTimeout(() => vista.classList.remove('entrada'), 1400);
+    render.t = setTimeout(() => vista.classList.remove('entrada'), 2800);
   }
   if (S.cambioCat) {
     S.cambioCat = false;
     const g = vista.querySelector('.platos');
-    if (g && !reducido()) g.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.32,.72,0,1)' });
+    if (g && !reducido()) g.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 700, easing: 'cubic-bezier(.32,.72,0,1)' });
   }
 
   for (const [id, v] of Object.entries(conservar)) {
@@ -614,7 +614,7 @@ function segmentos(accion, actual, opciones, etiqueta) {
   return `<div class="segmentos" role="group" aria-label="${esc(etiqueta)}">${opciones.map(([v, t]) =>
     `<button type="button" data-accion="${accion}" data-valor="${v}" aria-pressed="${v === actual}">${esc(t)}</button>`).join('')}</div>`;
 }
-const encabezado = (texto, ayuda) => `<div class="grupo-titulo"><h2>${esc(texto)}</h2>${ayuda ? `<p>${esc(ayuda)}</p>` : ''}</div>`;
+const encabezado = (texto, ayuda) => `<div class="grupo-titulo seccion-titulo"><h2>${esc(texto)}</h2>${ayuda ? `<p>${esc(ayuda)}</p>` : ''}</div>`;
 function rankingPlatos(platos, vacio) {
   if (!platos.length) return `<p class="subtitulo">${esc(vacio)}</p>`;
   const max = Math.max(1, ...platos.map((p) => p.monto));
@@ -1038,7 +1038,7 @@ function vistaCarta() {
           </div>
         </header>
         ${lista.length ? `<div class="filas">${lista.map((p) => `
-          <div class="fila">
+          <div class="fila ${p.disponible ? '' : 'agotado'}">
             <div>
               <div class="fila-nombre">${esc(p.nombre)}</div>
               ${p.descripcion ? `<div class="fila-desc">${esc(p.descripcion)}</div>` : ''}
@@ -1580,7 +1580,7 @@ async function tomarPedido(id, boton) {
   const real = $(`.ticket[data-id="${id}"]`);
   if (real) {
     real.style.visibility = '';
-    real.animate([{ transform: 'scale(1.03)' }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.32,.72,0,1)' });
+    real.animate([{ transform: 'scale(1.03)' }, { transform: 'none' }], { duration: 700, easing: 'cubic-bezier(.32,.72,0,1)' });
   }
 }
 
@@ -1741,7 +1741,7 @@ document.addEventListener('click', async (e) => {
     case 'hist-tipo': {
       if (el.dataset.valor === S.hist.tipo) break;
       S.hist.tipo = el.dataset.valor;
-      render(); refrescar();
+      S.animarTitulo = true; render(); refrescar();
       break;
     }
     case 'hist-mover': {
@@ -1751,12 +1751,12 @@ document.addEventListener('click', async (e) => {
         const d = new Date(S.hist.anio, S.hist.mes - 1 + paso, 1);
         S.hist.anio = d.getFullYear(); S.hist.mes = d.getMonth() + 1;
       }
-      render(); refrescar();
+      S.animarTitulo = true; render(); refrescar();
       break;
     }
     case 'hist-abrir-mes': {
       S.hist = { tipo: 'mes', anio: S.hist.anio, mes: Number(el.dataset.n) };
-      render(); refrescar();
+      S.animarTitulo = true; render(); refrescar();
       window.scrollTo({ top: 0, behavior: reducido() ? 'auto' : 'smooth' });
       break;
     }
@@ -1764,7 +1764,7 @@ document.addEventListener('click', async (e) => {
     case 'rend-periodo': {
       if (el.dataset.valor === S.rendPeriodo) break;
       S.rendPeriodo = el.dataset.valor;
-      render(); refrescar();
+      S.animarTitulo = true; render(); refrescar();
       break;
     }
     case 'modo-entrada': {
@@ -1848,7 +1848,13 @@ document.addEventListener('click', async (e) => {
     case 'editar-plato': formPlato(platoPorId(id)); break;
     case 'disponible': {
       const p = platoPorId(id);
-      await hacer(() => api('POST', `/api/platos/${id}/disponible`, { disponible: !p.disponible }), p.disponible ? `${p.nombre}: marcado como agotado` : `${p.nombre}: disponible otra vez`);
+      // se ve el cambio al instante (el interruptor se desliza y la fila se apaga o se enciende) y se redibuja al terminar
+      el.setAttribute('aria-pressed', String(!p.disponible));
+      el.lastChild.textContent = p.disponible ? 'Agotado' : 'Disponible';
+      el.closest('.fila')?.classList.toggle('agotado', p.disponible);
+      const pausa = new Promise((ok) => setTimeout(ok, reducido() ? 0 : 750));
+      const listo = await hacer(() => Promise.all([api('POST', `/api/platos/${id}/disponible`, { disponible: !p.disponible }), pausa]), p.disponible ? `${p.nombre}: marcado como agotado` : `${p.nombre}: disponible otra vez`);
+      if (!listo) render(); // si falló, el interruptor vuelve a su estado real
       break;
     }
     case 'borrar-plato': {
