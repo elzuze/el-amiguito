@@ -1046,3 +1046,37 @@ html, .secciones, .riel-pista, .bandeja-fila, .boleto-col, .modal-caja, .tabla-s
 .ventas-lista, .mov-lista { padding-right: 12px; }
 .pasos-mp a, .aviso-suave a { color: var(--oro-claro); }
 .reparto-cab .btn { white-space: nowrap; padding: 0 14px; }
+
+/* ---------- demoras y mesas por mozo ---------- */
+.franja-demora { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin-bottom: 16px; padding: 12px 16px; border-radius: 3px; border-left: 3px solid var(--rojo); background: var(--rojo-claro); color: var(--rojo-osc); line-height: 1.45; }
+.pedir-avisos { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--linea); border-radius: 3px; color: var(--tinta-2); }
+.mesa-mozo { max-width: 100%; margin-top: 4px; font-size: 13px; color: var(--tinta-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reparto-mesas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 22px; margin-top: 20px; align-items: start; }
+.grupo-mozo .reparto-cab { padding-bottom: 8px; border-bottom: 1px solid var(--linea); }
+.grupo-mozo .reparto-cab small { margin: 0; color: var(--tinta-3); }
+.mesa-asignada { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 10px; padding: 6px 0; }
+.mesa-asignada select { min-height: 44px; padding: 6px 10px; border: 1px solid var(--linea); border-radius: 3px; background: var(--campo); color: var(--tinta); font: inherit; min-width: 0; }
+.mesa-asignada select:focus-visible { outline: none; border-color: var(--oro); box-shadow: 0 0 0 3px rgba(201, 164, 92, .22); }
+
+/* ---------- cuenta del mozo y caja simple ---------- */
+.cuenta-platos { list-style: none; margin: 0 0 6px; padding: 0; }
+.cuenta-platos li, .cuenta-fila { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--linea); font-variant-numeric: tabular-nums; }
+.cuenta-platos span { min-width: 0; overflow-wrap: anywhere; }
+.cuenta-fila { margin-bottom: 14px; border-bottom: 0; font-size: 18px; }
+.modal-cuerpo .a-pagar { margin-top: 14px; }
+.cuenta-pie { flex-wrap: wrap; }
+.cuenta-pie .btn { flex: 1 1 180px; min-height: 56px; }
+.mesa-cab { flex-wrap: wrap; }
+.btn-cuenta { margin-left: auto; }
+.caja-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; }
+.caja-cab h3 { margin: 0; font-size: 32px; }
+.caja-mozo { display: flex; align-items: center; gap: 10px; color: var(--tinta-2); min-width: 0; }
+.caja-mozo select { min-height: 44px; max-width: 210px; padding: 6px 10px; border: 1px solid var(--linea); border-radius: 3px; background: var(--campo); color: var(--tinta); font: inherit; font-weight: 600; }
+.caja-mozo select:focus-visible { outline: none; border-color: var(--oro); box-shadow: 0 0 0 3px rgba(201, 164, 92, .22); }
+.caja .pago { margin-top: 0; }
+.caja .a-pagar strong { font-size: 38px; }
+.btn-cobrar { min-height: 64px; font-size: 20px; width: 100%; }
+.caja-mas summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--oro-claro); font-weight: 500; }
+.caja-mas .campo { margin-top: 10px; }
+.ventas-mozos { margin: 14px 0 4px; font-size: 20px; }
+.mozos-dia { padding-right: 0; }

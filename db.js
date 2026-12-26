@@ -161,6 +161,15 @@ if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'caje
   db.exec('ALTER TABLE cuentas ADD COLUMN cajero_id INTEGER REFERENCES trabajadores(id)');
 }
 db.exec('CREATE INDEX IF NOT EXISTS idx_pedidos_listo ON pedidos(listo_en)');
+// mesas repartidas entre los mozos: cada uno ve y recibe los avisos de las suyas
+if (!db.prepare('PRAGMA table_info(mesas)').all().some((c) => c.name === 'mozo_id')) {
+  db.exec('ALTER TABLE mesas ADD COLUMN mozo_id INTEGER REFERENCES trabajadores(id)');
+}
+// el mozo confirma la cuenta con el cliente y recién ahí aparece en caja; queda quién atendió la mesa
+if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'confirmada_en')) {
+  db.exec('ALTER TABLE cuentas ADD COLUMN confirmada_en INTEGER');
+  db.exec('ALTER TABLE cuentas ADD COLUMN mozo_id INTEGER REFERENCES trabajadores(id)');
+}
 // la propina va aparte del total: no es venta, se suma al fondo de los mozos
 if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'propina')) {
   db.exec('ALTER TABLE cuentas ADD COLUMN propina INTEGER NOT NULL DEFAULT 0 CHECK (propina >= 0)');

@@ -1,7 +1,7 @@
 // Service worker: permite instalar El Amiguito como app y abrirla aunque se corte internet un momento.
 // Primero intenta la red (siempre la versión más nueva); si no hay conexión, usa la última copia guardada.
 // Nunca guarda respuestas de la API (pedidos, ventas, personal): esos datos solo viven en el servidor.
-const CACHE = 'el-amiguito-v8';
+const CACHE = 'el-amiguito-v10';
 const BASE = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest',
   '/img/logo.webp', '/img/logo-cabecera.webp', '/img/insignia.webp', '/img/icono-192.png', '/img/icono-512.png'];
 
@@ -32,4 +32,10 @@ self.addEventListener('fetch', (e) => {
       return guardada || Response.error();
     }
   })());
+});
+
+// al tocar una notificación se vuelve a la app
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((v) => (v[0] ? v[0].focus() : self.clients.openWindow('/'))));
 });

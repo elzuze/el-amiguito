@@ -61,3 +61,19 @@ Necesita Node.js 22.13 o una versión más reciente (no hay que instalar nada m�
 - **Si Mercado Pago no responde:** la pantalla pide mirar la máquina. Confirma solo si ahí se ve aprobado.
 - **Devoluciones:** se hacen desde la app de Mercado Pago. El sistema no las descuenta de los ingresos.
 - **Propinas:** caja las agrega al cobrar o con **Agregar propina**. Van a un fondo aparte de las ventas, que el dueño reparte en **Propinas**. El sistema registra el reparto; el dinero se entrega fuera de él.
+- **Imprimir la cuenta:** sale por la impresora de la máquina de Mercado Pago, sin abrir ninguna ventana. Es una pre-cuenta, no una boleta.
+
+## Mesas de cada mozo y avisos de demora
+
+- **Mesas:** se dividen solas entre los mozos. El dueño las cambia en **Mesas**, o las reparte de nuevo entre todos o solo entre los que están en turno. Cada mozo ve sus mesas y puede tocar **Todas** para cubrir a un compañero.
+- **Avisos:** cocina recibe un aviso cuando un boleto pasa su meta (se repite cada 5 minutos) y el mozo cuando un plato listo sigue sin llevarse (cada 3 minutos). También se le avisa una vez si cocina se demora con su mesa. Las metas se cambian en **Personal → Tiempos de entrega**.
+- La app debe estar abierta. Con HTTPS (en la nube), **Activar avisos** permite verlos aunque haya otra app delante; por el WiFi del local, sin HTTPS, salen dentro de la app con sonido.
+
+## Cómo se paga una mesa
+
+1. El mozo marca los platos como servidos. Cuando piden la cuenta, abre la mesa y toca **Cuenta**.
+2. Elige la propina y toca **Imprimir papel**. Sale por la máquina de Mercado Pago, que está en caja; lo lleva a la mesa.
+3. Si el cliente está de acuerdo, toca **Cliente conforme · a caja**. Recién ahí la mesa aparece en caja.
+4. El cliente va a caja con el papel. El cajero ve la mesa, quién atendió (lo puede cambiar) y el monto, y cobra.
+
+Si el cliente pide algo más, la cuenta sale de caja y el mozo la confirma otra vez. Lo cobrado y la propina se suman al mozo que atendió: se ve en **Caja** y en **Rendimiento**. La propina igual va al fondo común.

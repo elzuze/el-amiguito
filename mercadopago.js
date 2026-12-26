@@ -62,6 +62,11 @@ function crearCliente(token) {
         description: descripcion,
       },
     }),
+    // la máquina imprime el texto; Mercado Pago exige entre 100 y 4096 caracteres
+    imprimir: ({ llave, referencia, maquina, contenido }) => pedir('POST', '/terminals/v1/actions', {
+      llave,
+      cuerpo: { type: 'print', external_reference: referencia, config: { point: { terminal_id: maquina, subtype: 'custom' } }, content: contenido },
+    }),
     verOrden: (id) => pedir('GET', `/v1/orders/${encodeURIComponent(id)}`),
     // con la orden ya en la máquina la cancelación es solo una solicitud: hay que volver a consultar el estado
     cancelarOrden: (id, llave) => pedir('POST', `/v1/orders/${encodeURIComponent(id)}/cancel`, {

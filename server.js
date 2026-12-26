@@ -208,22 +208,52 @@ function tiempos() {
   return { cocina: n('cocina'), mozo: n('mozo') };
 }
 
+// ---------- mesas de cada mozo ----------
+const mozosActivos = () => db.prepare(`SELECT id, nombre FROM trabajadores WHERE cargo = 'mozo' AND activo = 1 ORDER BY id`).all()
+  .map((t) => ({ id: t.id, nombre: descifrar(t.nombre) }));
+// reparte por tramos seguidos (1-7, 8-13…) para que cada mozo tenga sus mesas juntas
+function repartirMesas(ids) {
+  const mesas = db.prepare('SELECT id FROM mesas WHERE activa = 1 ORDER BY numero').all();
+  const poner = db.prepare('UPDATE mesas SET mozo_id = ? WHERE id = ?');
+  mesas.forEach((m, i) => poner.run(ids.length ? ids[Math.floor((i * ids.length) / mesas.length)] : null, m.id));
+}
+// se llama al cambiar el personal o las mesas. Si el dueño asignó a mano, su reparto se respeta
+// y solo se ubican las mesas que quedaron sin mozo (con quien tenga menos).
+function ajustarMesas(mesaNueva) {
+  const ids = mozosActivos().map((t) => t.id);
+  if (leerConfig('mesas_reparto') !== 'manual') return repartirMesas(ids);
+  const huerfanas = db.prepare('SELECT id, mozo_id FROM mesas WHERE activa = 1').all()
+    .filter((m) => (m.mozo_id != null && !ids.includes(m.mozo_id)) || m.id === mesaNueva);
+  for (const m of huerfanas) {
+    db.prepare('UPDATE mesas SET mozo_id = NULL WHERE id = ?').run(m.id);
+    const cuantas = (id) => db.prepare('SELECT COUNT(*) AS n FROM mesas WHERE activa = 1 AND mozo_id = ?').get(id).n;
+    const menos = [...ids].sort((a, b) => cuantas(a) - cuantas(b))[0];
+    if (menos) db.prepare('UPDATE mesas SET mozo_id = ? WHERE id = ?').run(menos, m.id);
+  }
+}
+ajustarMesas();
+
+// si se cancelaron todos los boletos, la mesa vuelve a estar libre
+const CON_PEDIDOS = `EXISTS (SELECT 1 FROM pedidos x WHERE x.cuenta_id = c.id AND x.estado <> 'cancelado')`;
+
 function estadoGeneral() {
   const categorias = db.prepare('SELECT * FROM categorias ORDER BY orden, id').all();
   const platos = db.prepare('SELECT * FROM platos WHERE activo = 1 ORDER BY nombre').all().map(filaPlato);
   const mesas = db.prepare(`
-    SELECT m.id, m.numero, c.id AS cuenta_id, c.abierta_en,
+    SELECT m.id, m.numero, m.mozo_id, c.id AS cuenta_id, c.abierta_en, c.confirmada_en,
       (SELECT COALESCE(SUM(i.precio * i.cantidad), 0) FROM pedidos p JOIN pedido_items i ON i.pedido_id = p.id
         WHERE p.cuenta_id = c.id AND p.estado <> 'cancelado') AS total,
       (SELECT COUNT(*) FROM pedidos p WHERE p.cuenta_id = c.id AND p.estado = 'listo') AS listos,
       (SELECT COUNT(*) FROM pedidos p WHERE p.cuenta_id = c.id AND p.estado IN ('listo','servido')) AS entregados,
       (SELECT MIN(p.creado_en) FROM pedidos p WHERE p.cuenta_id = c.id AND p.estado IN ('pendiente','preparando')) AS espera_desde
     FROM mesas m
-    LEFT JOIN cuentas c ON c.mesa_id = m.id AND c.estado = 'abierta'
+    LEFT JOIN cuentas c ON c.mesa_id = m.id AND c.estado = 'abierta' AND ${CON_PEDIDOS}
     WHERE m.activa = 1
     ORDER BY m.numero`).all();
+  const mozos = new Map(mozosActivos().map((t) => [t.id, t.nombre]));
+  for (const m of mesas) m.mozo = mozos.get(m.mozo_id) || null;
   const activos = conItems(db.prepare(`
-    SELECT p.*, m.numero AS mesa FROM pedidos p JOIN mesas m ON m.id = p.mesa_id
+    SELECT p.*, m.numero AS mesa, m.mozo_id AS mesa_mozo_id FROM pedidos p JOIN mesas m ON m.id = p.mesa_id
     WHERE p.estado IN ('pendiente','preparando','listo')
     ORDER BY p.creado_en, p.id`).all());
   return { categorias, platos, mesas, pedidos: activos, alergenos: ALERGENOS, excepciones: EXCEPCIONES, tiempos: tiempos(), ahora: Date.now() };
@@ -239,7 +269,25 @@ function detalleCuenta(cuenta) {
 }
 function cuentasAbiertas() {
   return db.prepare(`SELECT c.*, m.numero AS mesa FROM cuentas c JOIN mesas m ON m.id = c.mesa_id
-                     WHERE c.estado = 'abierta' ORDER BY m.numero`).all().map((c) => ({ ...detalleCuenta(c), tarjeta: ultimoPagoTarjeta(c.id) }));
+                     WHERE c.estado = 'abierta' AND ${CON_PEDIDOS} ORDER BY m.numero`).all().map((c) => ({ ...detalleCuenta(c), mozo_id: mozoDeCuenta(c), tarjeta: ultimoPagoTarjeta(c.id) }));
+}
+
+// quién atendió: lo que diga la cuenta o, si no, el mozo que tomó más boletos
+function mozoDeCuenta(c) {
+  return c.mozo_id ?? db.prepare(`SELECT mozo_id FROM pedidos WHERE cuenta_id = ? AND estado <> 'cancelado' AND mozo_id IS NOT NULL
+                                  GROUP BY mozo_id ORDER BY COUNT(*) DESC, MIN(id) LIMIT 1`).get(c.id)?.mozo_id ?? null;
+}
+// ventas cobradas y propinas de cada mozo
+function porMozo(desde, hasta = Date.now() + 1) {
+  const nombres = new Map(db.prepare('SELECT id, nombre, activo FROM trabajadores').all().map((t) => [t.id, t]));
+  const m = new Map();
+  for (const c of db.prepare(`SELECT id, mozo_id, total, propina FROM cuentas WHERE estado = 'pagada' AND pagada_en >= ? AND pagada_en < ?`).all(desde, hasta)) {
+    const id = mozoDeCuenta(c);
+    if (!m.has(id)) m.set(id, { id, nombre: nombres.has(id) ? descifrar(nombres.get(id).nombre) : 'Sin mozo', activo: !!nombres.get(id)?.activo, mesas: 0, ventas: 0, propinas: 0 });
+    const x = m.get(id);
+    x.mesas++; x.ventas += c.total; x.propinas += c.propina;
+  }
+  return [...m.values()].sort((a, b) => b.ventas - a.ventas);
 }
 
 function pagadasEntre(desde, hasta) {
@@ -257,7 +305,7 @@ function resumenPagadas(pagadas) {
 }
 function ventasDeHoy() {
   const pagadas = pagadasEntre(inicioDelDia(), Date.now() + 1);
-  return { ...resumenPagadas(pagadas), pagadas, fondo: fondoPropinas(), maquina: !!conexionMp(), alertas: alertasTarjeta() };
+  return { ...resumenPagadas(pagadas), pagadas, porMozo: porMozo(inicioDelDia()), mozos: mozosActivos(), fondo: fondoPropinas(), maquina: !!conexionMp(), alertas: alertasTarjeta() };
 }
 
 function ingresos() {
@@ -385,18 +433,20 @@ function rendimiento(periodo) {
     return lista;
   };
 
+  const cobrado = new Map(porMozo(desde).filter((x) => x.id != null).map((x) => [x.id, x]));
   const mozos = db.prepare(`
     SELECT p.mozo_id AS id, MAX(p.mozo) AS respaldo,
-      COUNT(DISTINCT p.cuenta_id) AS mesas,
-      (SELECT COALESCE(SUM(i.cantidad * i.precio), 0) FROM pedido_items i JOIN pedidos q ON q.id = i.pedido_id
-        WHERE q.mozo_id = p.mozo_id AND q.creado_en >= ? AND q.estado <> 'cancelado') AS ventas,
       SUM(CASE WHEN p.servido_en IS NOT NULL AND p.listo_en IS NOT NULL THEN 1 ELSE 0 END) AS entregas,
       AVG(CASE WHEN p.servido_en IS NOT NULL AND p.listo_en IS NOT NULL AND p.servido_en - p.listo_en <= ${TOPE_MOZO} THEN p.servido_en - p.listo_en END) AS espera,
       SUM(CASE WHEN p.servido_en IS NOT NULL AND p.listo_en IS NOT NULL AND p.servido_en - p.listo_en <= ? THEN 1 ELSE 0 END) AS a_tiempo
     FROM pedidos p WHERE p.creado_en >= ? AND p.estado <> 'cancelado' AND p.mozo_id IS NOT NULL
-    GROUP BY p.mozo_id`).all(desde, meta.mozo * 60000, desde)
-    .map((x) => ({ ...quien(x.id, descifrar(x.respaldo)), ventas: x.ventas, mesas: x.mesas,
-      ticket: x.mesas ? Math.round(x.ventas / x.mesas) : 0, entregas: x.entregas, espera: min(x.espera), puntualidad: pct(x.a_tiempo, x.entregas) }));
+    GROUP BY p.mozo_id`).all(meta.mozo * 60000, desde);
+  for (const id of cobrado.keys()) if (!mozos.some((x) => x.id === id)) mozos.push({ id, respaldo: null, entregas: 0, espera: null, a_tiempo: 0 });
+  mozos.forEach((x, i) => {
+    const c = cobrado.get(x.id) || { ventas: 0, mesas: 0, propinas: 0 };
+    mozos[i] = { ...quien(x.id, descifrar(x.respaldo)), ventas: c.ventas, mesas: c.mesas, propinas: c.propinas,
+      ticket: c.mesas ? Math.round(c.ventas / c.mesas) : 0, entregas: x.entregas, espera: min(x.espera), puntualidad: pct(x.a_tiempo, x.entregas) };
+  });
   const maxVentas = Math.max(1, ...mozos.map((x) => x.ventas));
   puntuar(mozos, [(x) => (x.ventas / maxVentas) * 100, (x) => x.puntualidad]);
 
@@ -435,6 +485,8 @@ function rendimiento(periodo) {
 
   return { periodo, desde, meta, mozos, cocina, caja };
 }
+
+const mozoDeMesa = (mesaId) => db.prepare('SELECT mozo_id FROM mesas WHERE id = ?').get(mesaId)?.mozo_id ?? null;
 
 function pedidoPorId(id) {
   const p = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(id);
@@ -572,6 +624,9 @@ ruta('POST', '/api/pedidos', ['mozo'], (b, p, u) => {
     let cuenta = db.prepare(`SELECT id FROM cuentas WHERE mesa_id = ? AND estado = 'abierta'`).get(mesa.id);
     if (cuenta && pagoActivo(cuenta.id)) throw new ErrorApi(409, 'Caja está cobrando esta mesa con tarjeta. Espera a que termine para enviar otro boleto.');
     if (!cuenta) cuenta = { id: db.prepare('INSERT INTO cuentas (mesa_id, abierta_en) VALUES (?, ?)').run(mesa.id, ahora).lastInsertRowid };
+    // si el cliente pide algo más, la cuenta sale de caja hasta que el mozo la confirme otra vez
+    const vacia = !db.prepare(`SELECT 1 FROM pedidos WHERE cuenta_id = ? AND estado <> 'cancelado'`).get(cuenta.id);
+    db.prepare('UPDATE cuentas SET confirmada_en = NULL, propina = 0, mozo_id = NULL, abierta_en = CASE WHEN ? THEN ? ELSE abierta_en END WHERE id = ?').run(vacia ? 1 : 0, ahora, cuenta.id);
     const pedidoId = db.prepare('INSERT INTO pedidos (cuenta_id, mesa_id, mozo_id, mozo, nota, creado_en) VALUES (?,?,?,?,?,?)')
       .run(cuenta.id, mesa.id, u.id, cifrar(u.nombre), texto(b.nota, 200), ahora).lastInsertRowid;
     const ins = db.prepare('INSERT INTO pedido_items (pedido_id, plato_id, nombre, precio, cantidad, excepciones, nota) VALUES (?,?,?,?,?,?,?)');
@@ -637,7 +692,7 @@ ruta('POST', '/api/pedidos/(\\d+)/entregar', ['cocina'], (b, [id], u) => {
   const mesa = db.prepare('SELECT numero FROM mesas WHERE id = ?').get(p.mesa_id).numero;
   const platos = db.prepare('SELECT nombre, cantidad FROM pedido_items WHERE pedido_id = ?').all(salida)
     .map((i) => `${i.cantidad}× ${i.nombre}`).join(', ');
-  avisar('pedido_listo', { id: salida, mesa, platos, mozo_id: p.mozo_id, parcial: !completo });
+  avisar('pedido_listo', { id: salida, mesa, platos, mozo_id: p.mozo_id, mesa_mozo_id: mozoDeMesa(p.mesa_id), parcial: !completo });
   return { ok: true, parcial: !completo };
 });
 ruta('POST', '/api/pedidos/(\\d+)/servido', ['mozo'], (b, [id]) => {
@@ -655,22 +710,52 @@ ruta('POST', '/api/pedidos/(\\d+)/cancelar', ['mozo'], (b, [id]) => {
 // ---------- cobrar ----------
 // revisa que la cuenta se pueda cobrar y devuelve el total calculado por el servidor
 function cuentaCobrable(id, b) {
+  const { cuenta, total } = cuentaAbierta(id, b);
+  // caja cobra solo lo que el mozo ya sirvió y confirmó con el cliente
+  if (!cuenta.confirmada_en) throw new ErrorApi(409, 'El mozo aún no confirma esta cuenta con el cliente.');
+  return { cuenta, total, propina: propinaValida(b.propina ?? cuenta.propina, total) };
+}
+function cuentaAbierta(id, b) {
   const cuenta = db.prepare('SELECT c.*, m.numero AS mesa FROM cuentas c JOIN mesas m ON m.id = c.mesa_id WHERE c.id = ?').get(entero(id));
   if (!cuenta) throw new ErrorApi(404, 'Cuenta no encontrada');
   if (cuenta.estado !== 'abierta') throw new ErrorApi(409, 'Esta cuenta ya fue cobrada');
   if (pagoActivo(cuenta.id)) throw new ErrorApi(409, 'Esta mesa tiene un cobro con tarjeta en curso. Espera el resultado o cancélalo.');
-  const { total, pedidos } = detalleCuenta(cuenta);
-  // no se cobra lo que cocina aún no toma: el cliente pagaría platos que nadie está preparando
-  const sinTomar = pedidos.filter((p) => p.estado === 'pendiente').length;
-  if (sinTomar) {
-    throw new ErrorApi(409, `Cocina aún no toma ${sinTomar === 1 ? 'un boleto' : `${sinTomar} boletos`} de esta mesa. Para cobrar, cocina debe tomarlo o el mozo cancelarlo.`);
-  }
-  if (b.total != null && Number(b.total) !== total) throw new ErrorApi(409, 'La cuenta cambió mientras cobrabas. Revisa el nuevo total.');
-  const propina = b.propina == null || b.propina === '' ? 0 : Number(b.propina);
+  const { total, pedidos, pendientes } = detalleCuenta(cuenta);
+  if (b.total != null && Number(b.total) !== total) throw new ErrorApi(409, 'La cuenta cambió. Revisa el nuevo total.');
+  return { cuenta, total, pedidos, pendientes };
+}
+function propinaValida(v, total) {
+  const propina = v == null || v === '' ? 0 : Number(v);
   if (!Number.isInteger(propina) || propina < 0) throw new ErrorApi(400, 'Propina inválida');
   if (propina > total) throw new ErrorApi(400, 'La propina no puede ser mayor que la cuenta. Revisa el monto.');
-  return { cuenta, total, propina };
+  return propina;
 }
+
+// el cliente está de acuerdo: la cuenta pasa a caja con la propina y el mozo que atendió
+ruta('POST', '/api/cuentas/(\\d+)/confirmar', ['mozo'], (b, [id]) => {
+  const { cuenta, total, pedidos, pendientes } = cuentaAbierta(id, b);
+  if (!pedidos.length) throw new ErrorApi(409, 'Esta mesa no tiene nada que cobrar');
+  if (pendientes) throw new ErrorApi(409, `Falta servir ${pendientes === 1 ? 'un boleto' : `${pendientes} boletos`}. Márcalo como servido antes de mandar la cuenta.`);
+  const propina = propinaValida(b.propina, total);
+  const mozo = mozoDeCuenta(cuenta);
+  db.prepare('UPDATE cuentas SET confirmada_en = ?, propina = ?, mozo_id = ? WHERE id = ?').run(Date.now(), propina, mozo, cuenta.id);
+  avisar('cuenta_lista', { id: cuenta.id, mesa: cuenta.mesa, monto: total + propina });
+  return { total, propina };
+});
+ruta('POST', '/api/cuentas/(\\d+)/reabrir', ['mozo', 'caja'], (b, [id]) => {
+  const { cuenta } = cuentaAbierta(id, {});
+  db.prepare('UPDATE cuentas SET confirmada_en = NULL WHERE id = ?').run(cuenta.id);
+  avisar('cuenta_reabierta', { id: cuenta.id });
+  return { ok: true };
+});
+ruta('PUT', '/api/cuentas/(\\d+)/mozo', ['caja'], (b, [id]) => {
+  const { cuenta } = cuentaAbierta(id, {});
+  const mozo = entero(b.mozo_id);
+  if (!mozosActivos().some((t) => t.id === mozo)) throw new ErrorApi(400, 'Ese trabajador no es mozo');
+  db.prepare('UPDATE cuentas SET mozo_id = ? WHERE id = ?').run(mozo, cuenta.id);
+  avisar('cuenta_mozo', { id: cuenta.id });
+  return { ok: true };
+});
 function cerrarCuenta(id, { total, propina, metodo, recibido = null, cajero, cajero_id }) {
   db.prepare(`UPDATE cuentas SET estado='pagada', pagada_en=?, total=?, propina=?, metodo_pago=?, recibido=?, cajero=?, cajero_id=? WHERE id=?`)
     .run(Date.now(), total, propina, metodo, recibido, cajero, cajero_id, id);
@@ -885,6 +970,83 @@ ruta('POST', '/api/tarjeta/(\\d+)/cancelar', ['caja'], async (b, [id]) => {
   return { estado, mensaje: ['creando', 'esperando'].includes(estado) ? mensaje : null };
 });
 
+// ---------- imprimir la cuenta en la máquina ----------
+// la impresora de la Point no asegura tildes ni eñes: se mandan sin ellas. Las llaves son órdenes de formato.
+const paraImprimir = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[{}]/g, '').replace(/[^\x20-\x7e]/g, ' ');
+const pesos = (n) => `$${String(n).replace(/\B(?=(\d{3})+$)/g, '.')}`;
+function textoCuenta(mesa, { total, pedidos }, propina, mozo) {
+  const ANCHO = 32;
+  const fila = (a, b) => {
+    const izq = paraImprimir(a).slice(0, ANCHO - b.length - 1);
+    return izq + ' '.repeat(ANCHO - izq.length - b.length) + b;
+  };
+  const grupos = new Map();
+  for (const p of pedidos) for (const it of p.items) {
+    const k = `${it.nombre}|${it.precio}`;
+    const g = grupos.get(k) || { nombre: it.nombre, precio: it.precio, cantidad: 0 };
+    g.cantidad += it.cantidad;
+    grupos.set(k, g);
+  }
+  const linea = '-'.repeat(ANCHO);
+  const neto = Math.round(total / 1.19);
+  const f = new Date();
+  const dos = (n) => String(n).padStart(2, '0');
+  let platos = [...grupos.values()].map((g) => fila(`${g.cantidad}x ${g.nombre}`, pesos(g.cantidad * g.precio)));
+  if (platos.length > 80) platos = [...platos.slice(0, 80), `y ${platos.length - 80} platos mas`]; // tope de 4096 caracteres
+  return ['{center}{w}EL AMIGUITO{/w}{/center}', '{center}Pre-cuenta (no es boleta){/center}',
+    `{center}Mesa ${mesa} - ${dos(f.getDate())}/${dos(f.getMonth() + 1)}/${f.getFullYear()} ${dos(f.getHours())}:${dos(f.getMinutes())}{/center}`,
+    ...(mozo ? [`{center}Atendio: ${paraImprimir(mozo).slice(0, 23)}{/center}`] : []),
+    linea, ...platos, linea, fila('Neto', pesos(neto)), fila('IVA (19%)', pesos(total - neto)), `{b}${fila('TOTAL', pesos(total))}{/b}`,
+    ...(propina ? [fila('Propina (voluntaria)', pesos(propina)), `{b}${fila('A PAGAR', pesos(total + propina))}{/b}`]
+      : [fila('Propina sugerida (10%)', pesos(Math.round(total / 100) * 10))]),
+    linea, '{center}Pague en caja con este papel{/center}', '{center}Gracias por su visita{/center}', '', ''].join('{br}');
+}
+ruta('POST', '/api/cuentas/(\\d+)/imprimir', ['mozo', 'caja'], async (b, [id]) => {
+  const con = conexionMp();
+  if (!con) throw new ErrorApi(409, 'La cuenta se imprime en la máquina de Mercado Pago, que aún no está conectada. El dueño la conecta en Pagos.');
+  const cuenta = db.prepare('SELECT c.*, m.numero AS mesa FROM cuentas c JOIN mesas m ON m.id = c.mesa_id WHERE c.id = ?').get(entero(id));
+  if (!cuenta) throw new ErrorApi(404, 'Cuenta no encontrada');
+  if (db.prepare(`SELECT 1 FROM pagos_tarjeta WHERE maquina = ? AND ${PAGO_ACTIVO}`).get(con.maquina)) {
+    throw new ErrorApi(409, 'La máquina está cobrando. Espera a que termine para imprimir.');
+  }
+  const propina = Math.max(0, Math.round(Number(b.propina)) || 0);
+  try {
+    await con.mp.imprimir({ llave: crypto.randomUUID(), referencia: `EAI-${crypto.randomUUID()}`, maquina: con.maquina, contenido: textoCuenta(cuenta.mesa, detalleCuenta(cuenta), propina, mozosActivos().find((t) => t.id === mozoDeCuenta(cuenta))?.nombre) });
+  } catch (e) {
+    if (!(e instanceof ErrorMp)) throw e;
+    throw new ErrorApi(502, e.status === 409 ? 'La máquina está ocupada. Termina lo que tiene en pantalla y vuelve a imprimir.'
+      : [401, 403].includes(e.status) ? 'Mercado Pago no reconoce la conexión. El dueño debe volver a conectarla en Pagos.'
+        : !e.status ? 'No hay conexión con Mercado Pago. Revisa el internet y vuelve a imprimir.' : `${e.message}. No se imprimió.`);
+  }
+  return { ok: true };
+});
+
+// ---------- avisos de demora ----------
+// Cocina: el boleto pasó su meta. Mozo: el plato listo sigue sin llevarse. Se repiten mientras siga pendiente.
+const REPETIR_COCINA = 5 * 60000;
+const REPETIR_MOZO = 3 * 60000;
+const avisados = new Map(); // "pedido:para" → último aviso
+function revisarDemoras() {
+  const meta = tiempos();
+  const t = Date.now();
+  const vigentes = new Set();
+  for (const p of db.prepare(`SELECT p.id, p.estado, p.creado_en, p.listo_en, p.mozo_id, m.numero AS mesa, m.mozo_id AS mesa_mozo_id
+                              FROM pedidos p JOIN mesas m ON m.id = p.mesa_id WHERE p.estado IN ('pendiente','preparando','listo')`).all()) {
+    const para = p.estado === 'listo' ? 'mozo' : 'cocina';
+    const desde = para === 'mozo' ? p.listo_en : p.creado_en;
+    const clave = `${p.id}:${para}`;
+    vigentes.add(clave);
+    const lleva = t - desde;
+    if (lleva < meta[para] * 60000 || lleva > (para === 'mozo' ? TOPE_MOZO : TOPE_COCINA)) continue; // muy viejo = olvidado, no molesta más
+    const antes = avisados.get(clave);
+    if (antes && t - antes < (para === 'mozo' ? REPETIR_MOZO : REPETIR_COCINA)) continue;
+    avisados.set(clave, t);
+    avisar('demora', { para, id: p.id, mesa: p.mesa, minutos: Math.floor(lleva / 60000), sinTomar: p.estado === 'pendiente',
+      primera: !antes, mozo_id: p.mozo_id, mesa_mozo_id: p.mesa_mozo_id });
+  }
+  for (const k of avisados.keys()) if (!vigentes.has(k)) avisados.delete(k);
+}
+
 // solo cuando Mercado Pago no puede dar la respuesta: una persona mira la máquina y dice qué pasó
 ruta('POST', '/api/tarjeta/(\\d+)/resolver', ['caja'], async (b, [id], u) => {
   await consultarPago(entero(id)); // última oportunidad de tener la respuesta oficial
@@ -1083,20 +1245,46 @@ ruta('POST', '/api/mesas', DUENO, (b) => {
   if (existe?.activa) throw new ErrorApi(409, `La mesa ${numero} ya existe`);
   if (existe) db.prepare('UPDATE mesas SET activa = 1 WHERE id = ?').run(existe.id);
   else db.prepare('INSERT INTO mesas (numero) VALUES (?)').run(numero);
+  ajustarMesas(db.prepare('SELECT id FROM mesas WHERE numero = ?').get(numero).id);
   avisar('mesas');
   return { numero };
 });
 ruta('DELETE', '/api/mesas/(\\d+)', DUENO, (b, [id]) => {
   if (!db.prepare('SELECT 1 FROM mesas WHERE id = ? AND activa = 1').get(entero(id))) throw new ErrorApi(404, 'Mesa no encontrada');
-  if (db.prepare(`SELECT 1 FROM cuentas WHERE mesa_id = ? AND estado = 'abierta'`).get(entero(id))) {
+  if (db.prepare(`SELECT 1 FROM cuentas c WHERE mesa_id = ? AND estado = 'abierta' AND ${CON_PEDIDOS}`).get(entero(id))) {
     throw new ErrorApi(409, 'La mesa tiene una cuenta abierta');
   }
   db.prepare('UPDATE mesas SET activa = 0 WHERE id = ?').run(entero(id));
+  ajustarMesas();
   avisar('mesas');
   return { ok: true };
 });
 ruta('POST', '/api/mesas/(\\d+)/reactivar', DUENO, (b, [id]) => {
   db.prepare('UPDATE mesas SET activa = 1 WHERE id = ?').run(entero(id));
+  ajustarMesas(entero(id));
+  avisar('mesas');
+  return { ok: true };
+});
+
+// reparto en partes iguales: entre todos los mozos o solo entre los que ya entraron hoy
+ruta('POST', '/api/mesas/repartir', DUENO, (b) => {
+  let ids = mozosActivos().map((t) => t.id);
+  if (b.enTurno) {
+    const dentro = new Set(db.prepare('SELECT DISTINCT trabajador_id AS id FROM sesiones WHERE expira_en > ?').all(Date.now()).map((s) => s.id));
+    ids = ids.filter((id) => dentro.has(id));
+    if (!ids.length) throw new ErrorApi(409, 'Ningún mozo ha iniciado sesión todavía');
+  }
+  if (!ids.length) throw new ErrorApi(409, 'Primero agrega mozos en Personal');
+  transaccion(() => { repartirMesas(ids); guardarConfig('mesas_reparto', b.enTurno ? 'manual' : 'auto'); });
+  avisar('mesas');
+  return { mozos: ids.length };
+});
+ruta('PUT', '/api/mesas/(\\d+)/mozo', DUENO, (b, [id]) => {
+  const mozo = b.mozo_id == null || b.mozo_id === '' ? null : entero(b.mozo_id);
+  if (mozo != null && !mozosActivos().some((t) => t.id === mozo)) throw new ErrorApi(400, 'Ese trabajador no es mozo');
+  const r = db.prepare('UPDATE mesas SET mozo_id = ? WHERE id = ? AND activa = 1').run(mozo, entero(id));
+  if (!r.changes) throw new ErrorApi(404, 'Mesa no encontrada');
+  guardarConfig('mesas_reparto', 'manual');
   avisar('mesas');
   return { ok: true };
 });
@@ -1129,6 +1317,7 @@ ruta('POST', '/api/trabajadores', DUENO, (b) => {
   const codigo = generarCodigo();
   db.prepare('INSERT INTO trabajadores (nombre, nombre_clave, cargo, creado_en, codigo) VALUES (?,?,?,?,?)')
     .run(cifrar(t.nombre), t.clave, t.cargo, Date.now(), cifrar(codigo));
+  if (t.cargo === 'mozo') ajustarMesas();
   avisar('personal');
   return { ok: true, codigo };
 });
@@ -1143,6 +1332,7 @@ ruta('PUT', '/api/trabajadores/(\\d+)', DUENO, (b, [id], u) => {
   }
   liberarNombreInactivo(t.clave);
   db.prepare('UPDATE trabajadores SET nombre = ?, nombre_clave = ?, cargo = ? WHERE id = ?').run(cifrar(t.nombre), t.clave, t.cargo, tid);
+  if (actual.cargo !== t.cargo) ajustarMesas();
   if (actual.cargo !== t.cargo && tid !== u.id) db.prepare('DELETE FROM sesiones WHERE trabajador_id = ?').run(tid);
   avisar('personal');
   return { ok: true };
@@ -1163,6 +1353,7 @@ ruta('DELETE', '/api/trabajadores/(\\d+)', DUENO, (b, [id], u) => {
   if (!t) throw new ErrorApi(404, 'Trabajador no encontrado');
   // al eliminar se borran también su contraseña y código: la cuenta queda inutilizable
   db.prepare(`UPDATE trabajadores SET activo = 0, sal = NULL, clave_hash = NULL, codigo = NULL, nombre_clave = nombre_clave || '#' || id WHERE id = ?`).run(tid);
+  if (t.cargo === 'mozo') ajustarMesas();
   db.prepare('DELETE FROM sesiones WHERE trabajador_id = ?').run(tid);
   avisar('personal');
   return { ok: true };
@@ -1523,6 +1714,7 @@ servidor.listen(PUERTO, '0.0.0.0', () => {
   if (EN_NUBE) console.log('  Modo nube: HTTPS obligatorio y solo dispositivos autorizados.');
   anunciarCodigoAdmin();
   setInterval(vigilarPagos, 2000).unref();
+  setInterval(revisarDemoras, 10000).unref();
   if (respaldar()) console.log('  Respaldo del día guardado en datos\\respaldos');
   setInterval(respaldar, 60 * 60 * 1000).unref(); // revisa cada hora: si cambió el día, guarda otro
   console.log('\n  (Deja esta ventana abierta mientras el restaurante esté funcionando)\n');
