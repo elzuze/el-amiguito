@@ -110,3 +110,17 @@ y comparte `public\el-amiguito.apk`. Con Chrome → Instalar app, en general no 
 | Después de una actualización desaparecieron los datos | Falta el disco: revisa que exista el Volume con Mount path `/data`. |
 | Un dispositivo quedó en "Acceso restringido" | Hay que aprobarlo de nuevo en Seguridad. Puede pasar si se borraron los datos del navegador. |
 | Sin internet en el local | Comparte internet desde un celular con datos móviles. |
+
+## Cobrar con tarjeta (Mercado Pago Point)
+
+Funciona igual en la nube y en la computadora del local. El sistema manda el monto a la máquina, le pregunta a Mercado Pago el resultado y cierra la cuenta solo si el pago sale aprobado por ese mismo monto. No hace falta configurar webhooks.
+
+1. Compra una **Point Smart 2** y enciéndela con la cuenta de vendedor del restaurante.
+2. En [Tus integraciones](https://www.mercadopago.cl/developers/panel/app) crea una aplicación para pagos presenciales con Point.
+3. Crea el local y una caja en Mercado Pago, y asocia la máquina a esa caja ([guía oficial](https://www.mercadopago.cl/developers/es/docs/mp-point/configure-terminal)).
+4. En la app, entra como dueño a **Pagos**, pega el **Access Token de producción**, toca **Buscar máquinas** y elige la tuya.
+5. Haz un cobro pequeño de prueba y revisa que aparezca también en Mercado Pago.
+
+El Access Token se guarda cifrado con la misma llave que los nombres del personal. Si prefieres no guardarlo en la base, agrégalo en Railway como variable secreta `MP_ACCESS_TOKEN`. Nunca lo subas al repositorio ni lo mandes por chat.
+
+En el local (sin HTTPS), pega el token desde la misma computadora donde corre el servidor, no desde una tablet por WiFi.

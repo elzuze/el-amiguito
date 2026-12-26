@@ -161,6 +161,62 @@ if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'caje
   db.exec('ALTER TABLE cuentas ADD COLUMN cajero_id INTEGER REFERENCES trabajadores(id)');
 }
 db.exec('CREATE INDEX IF NOT EXISTS idx_pedidos_listo ON pedidos(listo_en)');
+// la propina va aparte del total: no es venta, se suma al fondo de los mozos
+if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'propina')) {
+  db.exec('ALTER TABLE cuentas ADD COLUMN propina INTEGER NOT NULL DEFAULT 0 CHECK (propina >= 0)');
+}
+db.exec(`
+-- Cada intento de cobro en la máquina de Mercado Pago (nunca se guardan datos completos de la tarjeta)
+CREATE TABLE IF NOT EXISTS pagos_tarjeta (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  cuenta_id      INTEGER NOT NULL REFERENCES cuentas(id),
+  referencia     TEXT NOT NULL UNIQUE,       -- identifica el cobro en Mercado Pago
+  llave          TEXT NOT NULL,              -- evita que un reintento cobre dos veces
+  orden_id       TEXT,                       -- NULL = Mercado Pago aún no confirma que la recibió
+  maquina        TEXT NOT NULL,
+  total          INTEGER NOT NULL,
+  propina        INTEGER NOT NULL DEFAULT 0,
+  monto          INTEGER NOT NULL,           -- total + propina: lo que se pide en la máquina
+  estado         TEXT NOT NULL DEFAULT 'creando'
+                 CHECK (estado IN ('creando','esperando','revisar','aprobado','rechazado','cancelado','vencido','error')),
+  detalle        TEXT NOT NULL DEFAULT '',
+  verificar      INTEGER NOT NULL DEFAULT 1, -- 1 = falta conocer el resultado final en Mercado Pago
+  cancelar       INTEGER NOT NULL DEFAULT 0,
+  manual         INTEGER NOT NULL DEFAULT 0, -- 1 = lo resolvió una persona mirando la máquina
+  alerta         TEXT,                       -- 'duplicado' | 'sin_pago'
+  tipo           TEXT, marca TEXT, ultimos TEXT, cuotas INTEGER,
+  cajero_id      INTEGER REFERENCES trabajadores(id),
+  cajero         TEXT,                       -- cifrado
+  creado_en      INTEGER NOT NULL,
+  cerrado_en     INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pagos_activo ON pagos_tarjeta(cuenta_id) WHERE estado IN ('creando','esperando','revisar');
+CREATE INDEX IF NOT EXISTS idx_pagos_cuenta ON pagos_tarjeta(cuenta_id);
+CREATE INDEX IF NOT EXISTS idx_pagos_verificar ON pagos_tarjeta(verificar) WHERE verificar = 1;
+
+-- Propinas que caja agrega al fondo sin estar unidas a un cobro (por ejemplo, las que quedaron en la mesa)
+CREATE TABLE IF NOT EXISTS propinas_sueltas (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  monto      INTEGER NOT NULL CHECK (monto > 0),
+  cajero_id  INTEGER REFERENCES trabajadores(id),
+  cajero     TEXT,                           -- cifrado
+  creado_en  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS repartos (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  total      INTEGER NOT NULL CHECK (total > 0),
+  dueno_id   INTEGER REFERENCES trabajadores(id),
+  creado_en  INTEGER NOT NULL,
+  anulado_en INTEGER                         -- un reparto anulado devuelve el dinero al fondo
+);
+CREATE TABLE IF NOT EXISTS reparto_partes (
+  reparto_id    INTEGER NOT NULL REFERENCES repartos(id) ON DELETE CASCADE,
+  trabajador_id INTEGER NOT NULL REFERENCES trabajadores(id),
+  nombre        TEXT NOT NULL,               -- cifrado
+  monto         INTEGER NOT NULL CHECK (monto > 0),
+  PRIMARY KEY (reparto_id, trabajador_id)
+);
+`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS dispositivos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

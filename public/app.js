@@ -38,6 +38,8 @@ const ICONOS = {
   rendimiento: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7M10 17h4v3h-4z"/>',
   personal: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c.6-3.4 3-5.5 6-5.5s5.4 2.1 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M16.5 14.6c2.4.2 4 1.9 4.5 4.6"/>',
   carta: '<path d="M12 6c-2-1.5-5-2-8-1.5v14c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5v-14c-3-.5-6 0-8 1.5zM12 6v14"/>',
+  propinas: '<path d="M4 11h16v9H4zM4 11l2-3h12l2 3M9 15h6"/><circle cx="12" cy="4.5" r="2"/>',
+  pagos: '<path d="M7 2h10v20H7zM9.5 5h5v5h-5zM10 13.5h.1M12 13.5h.1M14 13.5h.1M10 16h.1M12 16h.1M14 16h.1M10 18.5h4"/>',
   mesas: '<ellipse cx="12" cy="9" rx="9" ry="3.5"/><path d="M5 11v8M19 11v8M12 12.5V20"/>',
   mozo: '<path d="M6 3h9l3 3v15H6zM9 9h6M9 13h6M9 17h4"/>',
   cocina: '<path d="M7 14a4 4 0 1 1 1.5-7.7A4.5 4.5 0 0 1 16 6.2 4 4 0 1 1 17 14v6H7z M7 17h10"/>',
@@ -48,9 +50,9 @@ const ICONOS = {
   seguridad: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
 };
 const icono = (n) => `<svg class="icono" viewBox="0 0 24 24" aria-hidden="true">${ICONOS[n] || ''}</svg>`;
-const NOMBRE_VISTA = { panel: 'Hoy', historial: 'Ingresos', rendimiento: 'Rendimiento', personal: 'Personal', carta: 'Carta', mesas: 'Mesas', seguridad: 'Seguridad', mozo: 'Mozo', cocina: 'Cocina', caja: 'Caja' };
+const NOMBRE_VISTA = { panel: 'Hoy', historial: 'Ingresos', rendimiento: 'Rendimiento', propinas: 'Propinas', pagos: 'Pagos', personal: 'Personal', carta: 'Carta', mesas: 'Mesas', seguridad: 'Seguridad', mozo: 'Mozo', cocina: 'Cocina', caja: 'Caja' };
 // el menú del dueño en grupos: el negocio (números), administrar el local, y trabajar como el equipo
-const GRUPOS_DUENO = [['panel', 'historial', 'rendimiento'], ['personal', 'carta', 'mesas', 'seguridad']];
+const GRUPOS_DUENO = [['panel', 'historial', 'propinas', 'rendimiento'], ['personal', 'carta', 'mesas', 'pagos', 'seguridad']];
 const VISTAS_DUENO = GRUPOS_DUENO.flat();
 const VISTAS_TRABAJO = ['mozo', 'cocina', 'caja'];
 
@@ -73,7 +75,8 @@ const S = {
   borradores: guardado.get('borradores', {}),
   hojaAbierta: false,
   vistoEn: {}, cocinaPrimera: true, ticketSel: null, marcados: {}, ocultarTicket: null,
-  cajaSel: null, metodo: 'efectivo', recibido: '',
+  cajaSel: null, metodo: 'efectivo', recibido: '', propina: '', posAparte: false, pagoOk: null, enviandoTarjeta: false,
+  propinas: null, pagos: null, maquinas: null, reparto: {},
   modalPlato: null, lineaNueva: null,
   odos: new Map(),
   eventos: null,
@@ -196,6 +199,8 @@ async function refrescar() {
         historial: v === 'historial' ? api('GET', S.hist.tipo === 'mes' ? `/api/historial/mes/${S.hist.anio}/${S.hist.mes}` : `/api/historial/anio/${S.hist.anio}`) : null,
         rendimiento: v === 'rendimiento' ? api('GET', `/api/rendimiento/${S.rendPeriodo}`) : null,
         trabajadores: v === 'personal' ? api('GET', '/api/trabajadores') : null,
+        propinas: v === 'propinas' ? api('GET', '/api/propinas') : null,
+        pagos: v === 'pagos' ? api('GET', '/api/pagos') : null,
         seguridad: v === 'seguridad' ? api('GET', '/api/seguridad') : null,
         disp: v === 'seguridad' ? api('GET', '/api/dispositivos') : null,
       };
@@ -231,6 +236,7 @@ function conectar() {
       sonar('mozo');
       toast(`${mio ? (d.parcial ? 'Ya salió parte de tu pedido' : 'Tu pedido está listo') : (d.parcial ? 'Salió parte de un pedido' : 'Pedido listo')} · Mesa ${d.mesa}: ${d.platos || ''}`, 'ok', 8000);
     }
+    if (d.tipo === 'pago_tarjeta' && S.vista === 'caja' && d.id) pagoCambio(d);
     programarRefresco();
   });
 }
@@ -536,7 +542,7 @@ function render() {
   $$('[data-scroll]', vista).forEach((el) => { scrolls[el.dataset.scroll] = el.scrollLeft; });
 
   const entrada = S.animarTitulo && !reducido();
-  const fns = { panel: vistaPanel, historial: vistaHistorial, rendimiento: vistaRendimiento, personal: vistaPersonal, carta: vistaCarta, mesas: vistaMesasAdmin, seguridad: vistaSeguridad, mozo: vistaMozo, cocina: vistaCocina, caja: vistaCaja };
+  const fns = { panel: vistaPanel, historial: vistaHistorial, rendimiento: vistaRendimiento, propinas: vistaPropinas, pagos: vistaPagos, personal: vistaPersonal, carta: vistaCarta, mesas: vistaMesasAdmin, seguridad: vistaSeguridad, mozo: vistaMozo, cocina: vistaCocina, caja: vistaCaja };
   vista.innerHTML = (fns[S.vista] || vistaMozo)();
   S.animarTitulo = false;
   if (entrada) {
@@ -620,7 +626,7 @@ function rankingPlatos(platos, vacio) {
   const max = Math.max(1, ...platos.map((p) => p.monto));
   return `<ol class="ranking ranking-num">${platos.map((p) => `<li><span><b>${p.cantidad}×</b> ${esc(p.nombre)}</span><b>${clp(p.monto)}</b><span class="riel-barra"><i style="--w:${(p.monto / max) * 100}%"></i></span></li>`).join('')}</ol>`;
 }
-function bloqueMetodos(porMetodo, total) {
+function bloqueMetodos(porMetodo, total, propinas = 0) {
   const efe = porMetodo.efectivo || 0;
   const tar = porMetodo.tarjeta || 0;
   const pctEfe = total ? Math.round((efe / total) * 100) : 0;
@@ -628,7 +634,8 @@ function bloqueMetodos(porMetodo, total) {
     <div class="metodos-leyenda">
       <span><i style="background:var(--verde)"></i>Efectivo <b>${clp(efe)}</b> <small>${pctEfe}%</small></span>
       <span><i style="background:var(--ambar-osc)"></i>Tarjeta <b>${clp(tar)}</b> <small>${total ? 100 - pctEfe : 0}%</small></span>
-    </div>`;
+    </div>
+    ${propinas ? `<p class="nota-propina">Además, <b>${clp(propinas)}</b> en propinas para los mozos (no cuentan como ingreso).</p>` : ''}`;
 }
 
 /* =========================================================
@@ -676,7 +683,7 @@ function vistaPanel() {
     ${encabezado('Detalle de hoy', 'Lo que más se vendió, cómo pagaron y cada cobro.')}
     <div class="rejilla-2">
       <section class="panel placa"><h3>Platos más vendidos</h3>${rankingPlatos(r.platosTop, 'Aún no hay ventas cobradas hoy.')}</section>
-      <section class="panel placa"><h3>Cómo pagaron</h3>${bloqueMetodos(r.porMetodo, r.total)}
+      <section class="panel placa"><h3>Cómo pagaron</h3>${bloqueMetodos(r.porMetodo, r.total, r.propinas)}
         <h3 class="h3-sec">Últimos cobros</h3>
         ${r.pagadas.length ? `<ul class="ventas-lista" style="max-height:240px">${r.pagadas.map((c) => `<li><span>${hora(c.pagada_en)} · Mesa ${c.mesa} · ${METODOS[c.metodo_pago]?.t || ''}${c.cajero ? ` · ${esc(c.cajero)}` : ''}</span><b>${clp(c.total)}</b></li>`).join('')}</ul>` : '<p class="subtitulo">Todavía no se cobra ninguna mesa hoy.</p>'}
       </section>
@@ -738,7 +745,7 @@ function vistaHistorial() {
     </section>
 
     <div class="rejilla-2">
-      <section class="panel placa"><h3>Cómo pagaron</h3>${bloqueMetodos(r.porMetodo, r.total)}</section>
+      <section class="panel placa"><h3>Cómo pagaron</h3>${bloqueMetodos(r.porMetodo, r.total, r.propinas)}</section>
       <section class="panel placa"><h3>Platos más vendidos ${esMes ? 'del mes' : 'del año'}</h3>${rankingPlatos(r.platosTop, `No hay ventas en ${r.nombre}.`)}</section>
     </div>
     <div class="acciones-pie">
@@ -1612,10 +1619,11 @@ setInterval(() => {
    ========================================================= */
 function vistaCaja() {
   const cuentas = S.cuentas;
-  if (!cuentas.some((c) => c.id === S.cajaSel)) S.cajaSel = cuentas[0]?.id ?? null;
+  if (!cuentas.some((c) => c.id === S.cajaSel)) { S.cajaSel = cuentas[0]?.id ?? null; S.propina = ''; S.recibido = ''; } // lo escrito era de otra mesa
   const sel = cuentas.find((c) => c.id === S.cajaSel);
   return `
   <div class="barra-vista"><div>${titulo('Caja')}<div class="subtitulo">Cada mesa suma sola todo lo que pidió</div></div></div>
+  ${alertasPago(S.ventas?.alertas)}
   <div class="caja">
     <section>
       <h2>Cuentas abiertas</h2>
@@ -1623,12 +1631,12 @@ function vistaCaja() {
         const e = estadoMesa(c);
         return `<button class="cuenta-btn ${e.clase}" ${e.attrs} aria-pressed="${c.id === S.cajaSel}" data-accion="sel-cuenta" data-id="${c.id}">
           <span class="cuenta-mesa">${c.mesa}</span>
-          <span class="cuenta-info">Desde ${hora(c.abierta_en)}<br>${c.pedidos.length} boleto${c.pedidos.length === 1 ? '' : 's'}${c.pendientes ? ` · <b>${c.pendientes} sin servir</b>` : ''}</span>
+          <span class="cuenta-info">Desde ${hora(c.abierta_en)}<br>${c.pedidos.length} boleto${c.pedidos.length === 1 ? '' : 's'}${c.pendientes ? ` · <b>${c.pendientes} sin servir</b>` : ''}${c.tarjeta?.activo ? '<br><b>Pagando con tarjeta</b>' : ''}</span>
           <span class="cuenta-total">${odo(`cuenta-${c.id}`, c.total)}</span>
         </button>`;
       }).join('')}</div>` : '<div class="vacio"><b>Sin cuentas abiertas</b>Cuando un mozo envíe un pedido, la mesa aparecerá aquí.</div>'}
     </section>
-    <section>${sel ? detalleCaja(sel) : '<div class="vacio"><b>Elige una cuenta</b>Verás el detalle y podrás cobrar.</div>'}</section>
+    <section>${S.pagoOk ? pagoConfirmado(S.pagoOk) : sel ? detalleCaja(sel) : '<div class="vacio"><b>Elige una cuenta</b>Verás el detalle y podrás cobrar.</div>'}</section>
     ${resumenVentas()}
   </div>`;
 }
@@ -1636,8 +1644,115 @@ function vistaCaja() {
 // boletos que cocina todavía no toma: mientras haya alguno, la mesa no se puede cobrar
 const sinTomar = (c) => c.pedidos.filter((p) => p.estado === 'pendiente').length;
 
+const propinaActual = () => Math.max(0, Math.round(Number(S.propina) || 0));
+const nombreTarjeta = (p) => ({ debit_card: 'Débito', credit_card: 'Crédito', qr: 'Código QR', voucher_card: 'Tarjeta de alimentación' }[p.tipo] || 'Tarjeta')
+  + (p.ultimos ? ` terminada en ${p.ultimos}` : '');
+const MOTIVOS_TARJETA = {
+  rejected_by_issuer: 'El banco rechazó la tarjeta', insufficient_amount: 'La tarjeta no tiene saldo suficiente', card_disabled: 'La tarjeta está bloqueada',
+  amount_limit_exceeded: 'El monto supera el límite de la tarjeta', high_risk: 'Mercado Pago lo rechazó por seguridad', bad_filled_card_data: 'Los datos de la tarjeta no son correctos',
+  required_call_for_authorize: 'El cliente debe llamar a su banco para autorizarlo', max_attempts_exceeded: 'Se superó el número de intentos', invalid_installments: 'El número de cuotas no es válido',
+  no_cobrado: 'Se marcó como no cobrado', sin_conexion: 'No había conexión con Mercado Pago',
+};
+function motivoTarjeta(p) {
+  if (p.estado === 'cancelado' && p.detalle !== 'no_cobrado') return 'El cobro se canceló';
+  if (p.estado === 'vencido') return 'Pasó el tiempo y nadie pagó';
+  return MOTIVOS_TARJETA[p.detalle] || (p.estado === 'error' ? 'No se pudo enviar a la máquina' : 'El pago no se aprobó');
+}
+
+// el pago ya está guardado: el aviso se quita solo y caja sigue con la próxima mesa
+const cerrarPagoOkSolo = (id) => setTimeout(() => { if (S.pagoOk?.id === id) { S.pagoOk = null; if (S.vista === 'caja') render(); } }, 8000);
+// en celular el cobro puede quedar fuera de la pantalla
+const verPago = () => $('.pago-ok, .pago-curso')?.scrollIntoView({ block: 'center', behavior: reducido() ? 'auto' : 'smooth' });
+// cambió un cobro con tarjeta: el servidor avisa en cuanto Mercado Pago responde
+function pagoCambio(d) {
+  const aqui = S.cajaSel === d.cuenta;
+  if (d.estado === 'aprobado') {
+    sonar('mozo');
+    if (aqui) { S.pagoOk = { ...d, tipo: d.tarjeta }; S.propina = ''; S.recibido = ''; S.cajaSel = null; render(); verPago(); cerrarPagoOkSolo(d.id); }
+    toast(`Mesa ${d.mesa}: pago aprobado por ${clp(d.monto)}`, 'ok', 8000);
+  } else if (['rechazado', 'vencido', 'cancelado'].includes(d.estado)) toast(`Mesa ${d.mesa}: ${motivoTarjeta(d).toLowerCase()}`, 'error', 8000);
+}
+
+function pagoConfirmado(p) {
+  return `<div class="pago placa pago-ok" role="status">
+    <span class="pago-ok-marca" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+    <h3>Pago aprobado</h3>
+    <strong class="pago-monto">${clp(p.monto)}</strong>
+    <p>Mesa ${p.mesa} · ${esc(nombreTarjeta(p))}</p>
+    ${p.propina ? `<p>Incluye ${clp(p.propina)} de propina, que ya está en el fondo de los mozos.</p>` : ''}
+    <p class="subtitulo">Guardado. No tienes que hacer nada más.</p>
+    <button class="btn btn-sec" data-accion="cerrar-pago-ok">Cerrar aviso</button>
+  </div>`;
+}
+function alertasPago(alertas) {
+  return (alertas || []).map((x) => `<div class="mensaje error alerta-pago" role="alert">
+    <div>${x.alerta === 'duplicado'
+      ? `<b>Revisa la mesa ${x.mesa}.</b> Mercado Pago cobró ${clp(x.monto)} a las ${hora(x.creado_en)}, pero la cuenta se cerró de otra forma o cambió. Si es un cobro de más, devuélvelo desde la app de Mercado Pago.`
+      : `<b>Revisa la mesa ${x.mesa}.</b> Se marcó como pagada con tarjeta (${clp(x.monto)}, ${hora(x.creado_en)}), pero Mercado Pago dice que ese pago no se hizo.`}</div>
+    <button class="btn btn-sec" data-accion="alerta-vista" data-id="${x.id}">Ya lo revisé</button>
+  </div>`).join('');
+}
+
+// mientras la máquina cobra: la pantalla queda en este estado hasta tener el resultado
+function pagoEnCurso(c) {
+  const p = c.tarjeta;
+  const revisar = p.porRevisar;
+  const paso = p.estado === 'creando' ? 'Enviando el cobro a la máquina…'
+    : p.cancelando || p.detalle === 'cancellation_requested' ? 'Cancelando en la máquina…'
+      : 'El cliente ya puede pasar la tarjeta';
+  return `<div class="pago placa pago-curso" role="status">
+    <h3>${revisar ? 'Mira la máquina' : paso}</h3>
+    <strong class="pago-monto">${clp(p.monto)}</strong>
+    <p>Mesa ${c.mesa}${p.propina ? ` · incluye ${clp(p.propina)} de propina` : ''}</p>
+    ${revisar ? `
+      <div class="mensaje error"><b>${p.sinContacto ? 'Mercado Pago no responde.' : p.detalle === 'monto_distinto' ? 'El monto pagado no coincide.' : 'Mercado Pago no pudo confirmar el resultado.'}</b>
+        Revisa en la máquina o en la app de Mercado Pago si el pago de ${clp(p.monto)} salió aprobado. Confirma solo si lo ves aprobado.</div>
+      <div class="acciones-pago">
+        <button class="btn btn-peligro" data-accion="tarjeta-resolver" data-id="${p.id}" data-ok="0">No se cobró</button>
+        <button class="btn btn-verde" data-accion="tarjeta-resolver" data-id="${p.id}" data-ok="1">Salió aprobado</button>
+      </div>` : `
+      <div class="riel-espera" aria-hidden="true"><i></i></div>
+      <p class="subtitulo">Se confirma solo en esta pantalla cuando el banco responde. Si no aparece en la máquina, toca <b>Actualizar</b> en ella.</p>
+      <button class="btn btn-sec" data-accion="tarjeta-cancelar" data-id="${p.id}" ${p.cancelando ? 'disabled' : ''}>Cancelar cobro</button>`}
+  </div>`;
+}
+
+const sugeridosPago = (aPagar) => [...new Set([1000, 5000, 10000, 20000].map((m) => Math.ceil(aPagar / m) * m))].filter((v) => v > aPagar).slice(0, 3);
+const rapidosPago = (aPagar) => `<button class="btn btn-sec" data-accion="recibido" data-monto="${aPagar}">Exacto</button>
+  ${sugeridosPago(aPagar).map((v) => `<button class="btn btn-sec" data-accion="recibido" data-monto="${v}">${clp(v)}</button>`).join('')}`;
+const conMaquina = () => S.metodo === 'tarjeta' && S.ventas?.maquina && !S.posAparte;
+function resumenAPagar(c) {
+  const p = propinaActual();
+  return `<span>${p ? `Cuenta ${clp(c.total)} + propina ${clp(p)}` : 'Total a pagar'}</span><strong>${clp(c.total + p)}</strong>`;
+}
+const textoCobrar = (c) => `${S.metodo === 'efectivo' ? 'Cobrar' : conMaquina() ? 'Enviar a la máquina' : 'Pago aprobado'} ${clp(c.total + propinaActual())}`;
+const propinaExcesiva = (c) => propinaActual() > c.total;
+const puedeCobrar = (c) => !sinTomar(c) && !S.enviandoTarjeta && !propinaExcesiva(c)
+  && (S.metodo !== 'efectivo' || S.recibido === '' || Number(S.recibido) >= c.total + propinaActual());
+
+// actualiza los montos mientras se escribe, sin redibujar la vista
+function actualizarPago() {
+  const c = S.cuentas.find((x) => x.id === S.cajaSel);
+  if (!c) return;
+  const aPagar = c.total + propinaActual();
+  const poner = (sel, html) => { const el = $(sel); if (el) el.innerHTML = html; return el; };
+  poner('#a-pagar', resumenAPagar(c));
+  poner('#rapidos-pago', rapidosPago(aPagar));
+  const vu = poner('#vuelto', vueltoHtml(aPagar));
+  vu?.classList.toggle('falta', S.recibido !== '' && Number(S.recibido) < aPagar);
+  const rec = $('#recibido');
+  if (rec) rec.placeholder = aPagar;
+  const ay = $('#propina-ayuda');
+  if (ay) ay.hidden = !propinaExcesiva(c);
+  $$('[data-accion="propina"]').forEach((b) => b.setAttribute('aria-pressed', Number(b.dataset.monto) === propinaActual()));
+  const btn = $('#btn-cobrar');
+  if (btn) { btn.disabled = !puedeCobrar(c); btn.textContent = textoCobrar(c); }
+}
+
 function detalleCaja(c) {
   const bloqueados = sinTomar(c);
+  const enCurso = c.tarjeta?.activo;
+  const fallido = c.tarjeta && !enCurso && c.tarjeta.estado !== 'aprobado' ? c.tarjeta : null;
   const grupos = new Map();
   for (const p of c.pedidos) for (const it of p.items) {
     const k = `${it.nombre}|${it.precio}`;
@@ -1647,10 +1762,10 @@ function detalleCaja(c) {
   }
   const neto = Math.round(c.total / 1.19);
   const iva = c.total - neto;
-  const vuelto = Number(S.recibido) - c.total;
+  const propina = enCurso ? c.tarjeta.propina : propinaActual();
+  const aPagar = c.total + propina;
   const efectivo = S.metodo === 'efectivo';
-  const listoPagar = !efectivo || S.recibido === '' || vuelto >= 0;
-  const sugeridos = [...new Set([1000, 5000, 10000, 20000].map((m) => Math.ceil(c.total / m) * m))].filter((v) => v > c.total).slice(0, 3);
+  const diez = Math.round(c.total / 100) * 10; // 10% redondeado a $10, porque no hay monedas menores
 
   return `
     <div class="sombra-papel">
@@ -1666,31 +1781,45 @@ function detalleCaja(c) {
             <tr class="sub"><td></td><td>Neto</td><td class="n">${clp(neto)}</td></tr>
             <tr class="sub"><td></td><td>IVA (19%)</td><td class="n">${clp(iva)}</td></tr>
             <tr class="tot"><td></td><td>Total</td><td class="n">${odo(`recibo-${c.id}`, c.total)}</td></tr>
+            <tr class="sub"><td></td><td>Propina sugerida (10%)</td><td class="n">${clp(diez)}</td></tr>
           </tfoot>
         </table>
         ${c.pendientes ? `<div class="aviso-cocina">Hay ${c.pendientes} boleto${c.pendientes > 1 ? 's' : ''} que aún no se sirve${c.pendientes > 1 ? 'n' : ''}.</div>` : ''}
       </div>
     </div>
+    ${enCurso ? pagoEnCurso(c) : `
     <div class="pago placa">
+      ${fallido ? `<div class="mensaje error" role="status"><b>${esc(motivoTarjeta(fallido))}.</b> No se cobraron los ${clp(fallido.monto)}. Puedes intentar de nuevo o usar otro método.</div>` : ''}
       <div class="metodos" role="group" aria-label="Método de pago">
         ${Object.entries(METODOS).map(([k, m]) => `<button class="metodo" aria-pressed="${S.metodo === k}" data-accion="metodo" data-metodo="${k}">${m.t}<small>${m.s}</small></button>`).join('')}
       </div>
+      <div class="propina">
+        <label class="campo" for="propina">Propina para el mozo</label>
+        <div class="propina-fila">
+          <button class="btn btn-sec" data-accion="propina" data-monto="0" aria-pressed="${propina === 0}">Sin propina</button>
+          <button class="btn btn-sec" data-accion="propina" data-monto="${diez}" aria-pressed="${propina === diez && diez > 0}">10% · ${clp(diez)}</button>
+          <input id="propina" class="entrada" data-campo="propina" type="number" inputmode="numeric" min="0" step="100" placeholder="Otro monto" value="${esc(S.propina)}">
+        </div>
+        <small class="campo-ayuda falta-texto" id="propina-ayuda" ${propinaExcesiva(c) ? '' : 'hidden'}>La propina es mayor que la cuenta. Revisa el monto.</small>
+      </div>
+      <div class="a-pagar" id="a-pagar">${resumenAPagar(c)}</div>
       ${efectivo ? `
         <label class="campo">Monto recibido
-          <input id="recibido" class="entrada" data-campo="recibido" type="number" inputmode="numeric" min="0" step="100" placeholder="${c.total}" value="${esc(S.recibido)}">
+          <input id="recibido" class="entrada" data-campo="recibido" type="number" inputmode="numeric" min="0" step="100" placeholder="${aPagar}" value="${esc(S.recibido)}">
         </label>
-        <div class="rapidos">
-          <button class="btn btn-sec" data-accion="recibido" data-monto="${c.total}">Exacto</button>
-          ${sugeridos.map((v) => `<button class="btn btn-sec" data-accion="recibido" data-monto="${v}">${clp(v)}</button>`).join('')}
-        </div>
-        <div class="vuelto ${listoPagar ? '' : 'falta'}" id="vuelto">${vueltoHtml(c.total)}</div>`
-        : bloqueados ? '' : '<div class="aviso-cocina">Pasa la tarjeta en el terminal (POS). Cuando el pago salga aprobado, confirma aquí.</div>'}
+        <div class="rapidos" id="rapidos-pago">${rapidosPago(aPagar)}</div>
+        <div class="vuelto ${S.recibido !== '' && Number(S.recibido) < aPagar ? 'falta' : ''}" id="vuelto">${vueltoHtml(aPagar)}</div>`
+        : bloqueados ? '' : conMaquina()
+          ? `<p class="subtitulo">El monto aparece solo en la máquina de Mercado Pago. El cliente pasa su tarjeta y la cuenta se cierra cuando el pago sale aprobado.</p>
+             <button class="btn-texto" data-accion="pos-aparte">La máquina falla: registrar un pago hecho en otro terminal</button>`
+          : `<div class="aviso-cocina">Cobra ${clp(aPagar)} en tu terminal. Confirma aquí solo cuando el pago salga aprobado.</div>
+             ${S.ventas?.maquina ? '<button class="btn-texto" data-accion="pos-aparte">Volver a la máquina de Mercado Pago</button>' : ''}`}
       ${bloqueados ? `<div class="mensaje error" role="status"><b>Todavía no se puede cobrar.</b> Cocina aún no toma ${plural(bloqueados, 'boleto', 'boletos')} de esta mesa. Pide a cocina que lo tome o al mozo que lo cancele.</div>` : ''}
       <div class="acciones-pago">
         <button class="btn btn-sec" data-accion="imprimir">Imprimir</button>
-        <button class="btn btn-verde" data-accion="cobrar" data-id="${c.id}" id="btn-cobrar" ${listoPagar && !bloqueados ? '' : 'disabled'}>${efectivo ? 'Cobrar' : 'Pago aprobado'} ${clp(c.total)}</button>
+        <button class="btn btn-verde" data-accion="cobrar" data-id="${c.id}" id="btn-cobrar" ${puedeCobrar(c) ? '' : 'disabled'}>${textoCobrar(c)}</button>
       </div>
-    </div>`;
+    </div>`}`;
 }
 
 function vueltoHtml(total) {
@@ -1706,9 +1835,126 @@ function resumenVentas() {
     <h2>Cobrado hoy</h2>
     <div class="ventas-total">${odo('ventas-hoy', v.total, true)}</div>
     <div class="ventas-sub">${v.cuentas} cuenta${v.cuentas === 1 ? '' : 's'} cobrada${v.cuentas === 1 ? '' : 's'}</div>
-    <div class="ventas-metodos">${Object.entries(METODOS).map(([k, m]) => `<div><span>${m.t}</span><b>${clp(v.porMetodo[k] || 0)}</b></div>`).join('')}</div>
-    ${v.pagadas.length ? `<ul class="ventas-lista">${v.pagadas.map((c) => `<li><span>${hora(c.pagada_en)} · Mesa ${c.mesa} · ${METODOS[c.metodo_pago]?.t || ''}</span><b>${clp(c.total)}</b></li>`).join('')}</ul>` : ''}
+    <div class="ventas-metodos">${Object.entries(METODOS).map(([k, m]) => `<div><span>${m.t}</span><b>${clp(v.porMetodo[k] || 0)}</b></div>`).join('')}
+      <div><span>Propinas de hoy (aparte)</span><b>${clp(v.propinas)}</b></div></div>
+    <div class="fondo-caja"><div><span>Fondo de propinas</span><b>${odo('fondo-caja', v.fondo)}</b></div>
+      <button class="btn btn-sec" data-accion="propina-suelta">Agregar propina</button></div>
+    ${v.pagadas.length ? `<ul class="ventas-lista">${v.pagadas.map((c) => `<li><span>${hora(c.pagada_en)} · Mesa ${c.mesa} · ${c.metodo_pago === 'tarjeta' ? esc(nombreTarjeta(c)) : 'Efectivo'}${c.propina ? `<small>+ ${clp(c.propina)} de propina</small>` : ''}</span><b>${clp(c.total)}</b></li>`).join('')}</ul>` : ''}
   </aside>`;
+}
+
+/* =========================================================
+   DUEÑO · PROPINAS
+   ========================================================= */
+const fechaHora = (ms) => new Date(ms).toLocaleString('es-CL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const sumaReparto = () => (S.propinas?.mozos || []).reduce((s, m) => s + Math.max(0, Math.round(Number(S.reparto[m.id]) || 0)), 0);
+function estadoReparto() {
+  const fondo = S.propinas.fondo;
+  const suma = sumaReparto();
+  if (!suma) return { html: '<span>Escribe cuánto recibe cada uno</span>', ok: false };
+  if (suma > fondo) return { html: `<span>Te pasas del fondo por</span><strong>${clp(suma - fondo)}</strong>`, ok: false, falta: true };
+  return { html: `<span>Repartes <b>${clp(suma)}</b>. Queda en el fondo</span><strong>${clp(fondo - suma)}</strong>`, ok: true };
+}
+function actualizarReparto() {
+  const e = estadoReparto();
+  const el = $('#reparto-suma');
+  if (el) { el.innerHTML = e.html; el.classList.toggle('falta', !!e.falta); }
+  const b = $('#btn-repartir');
+  if (b) b.disabled = !e.ok;
+}
+function vistaPropinas() {
+  const p = S.propinas;
+  const cab = `<div class="barra-vista"><div>${titulo('Propinas')}<div class="subtitulo">Caja suma las propinas a un fondo común y tú lo repartes entre los mozos.</div></div></div>`;
+  if (!p) return `<div class="dueno">${cab}<div class="vacio"><b>Cargando…</b></div></div>`;
+  const e = estadoReparto();
+  return `<div class="dueno">${cab}
+    <div class="rejilla-2">
+      <section class="panel placa">
+        <h3>Fondo por repartir</h3>
+        <p class="fondo-total">${odo('fondo-propinas', p.fondo, true)}</p>
+        <p class="panel-ayuda fondo-ayuda">${p.ultimo ? `Último reparto: ${fechaHora(p.ultimo)}.` : 'Todavía no se ha hecho ningún reparto.'} Las propinas no cuentan como ventas del restaurante.</p>
+        ${!p.mozos.length ? '<p class="aviso-suave">No hay mozos activos. Agrégalos en <a href="#personal">Personal</a>.</p>'
+          : !p.fondo ? '<p class="subtitulo">Cuando caja cobre una mesa con propina, el dinero aparecerá aquí para repartir.</p>' : `
+        <form id="form-reparto" autocomplete="off">
+          <div class="reparto-cab"><b>Reparto entre ${plural(p.mozos.length, 'mozo', 'mozos')}</b>
+            <button class="btn btn-sec" type="button" data-accion="reparto-igual">Partes iguales</button></div>
+          <ul class="reparto-lista">${p.mozos.map((m) => `<li><label for="rep-${m.id}">${esc(m.nombre)}</label>
+            <input id="rep-${m.id}" class="entrada" data-campo="reparto" data-id="${m.id}" type="number" inputmode="numeric" min="0" step="10" placeholder="0" value="${esc(S.reparto[m.id] ?? '')}"></li>`).join('')}</ul>
+          <div class="vuelto ${e.falta ? 'falta' : ''}" id="reparto-suma">${e.html}</div>
+          <button class="btn btn-principal" type="submit" id="btn-repartir" ${e.ok ? '' : 'disabled'}>Repartir</button>
+        </form>`}
+      </section>
+      <section class="panel placa">
+        <h3>Propinas recibidas</h3>
+        ${p.movimientos.length ? `<ul class="mov-lista">${p.movimientos.map((x) => `<li>
+          <span>${x.suelta ? 'Agregada por caja' : `Mesa ${x.mesa} · ${METODOS[x.metodo]?.t || ''}`}<small>${fechaHora(x.en)}${x.cajero ? ` · ${esc(x.cajero)}` : ''}</small></span>
+          <b>${clp(x.monto)}</b>${x.suelta ? `<button class="btn-texto" data-accion="quitar-suelta" data-id="${x.id}" data-monto="${x.monto}">Quitar</button>` : ''}</li>`).join('')}</ul>`
+          : '<p class="subtitulo">Aún no se registran propinas.</p>'}
+      </section>
+    </div>
+    ${encabezado('Repartos anteriores', 'Queda guardado cuánto recibió cada mozo en cada reparto.')}
+    ${p.repartos.length ? `<div class="repartos">${p.repartos.map((r) => `<section class="panel placa ${r.anulado_en ? 'anulado' : ''}">
+      <div class="reparto-cab"><div><b>${fechaHora(r.creado_en)}</b>${r.anulado_en ? '<small>Anulado: volvió al fondo</small>' : ''}</div><strong>${clp(r.total)}</strong></div>
+      <ul class="mov-lista">${r.partes.map((x) => `<li><span>${esc(x.nombre)}</span><b>${clp(x.monto)}</b></li>`).join('')}</ul>
+      ${r.anulado_en ? '' : `<button class="btn-texto" data-accion="anular-reparto" data-id="${r.id}" data-monto="${r.total}">Anular reparto</button>`}
+    </section>`).join('')}</div>` : '<p class="subtitulo">Cuando hagas el primer reparto aparecerá aquí.</p>'}
+  </div>`;
+}
+async function repartir() {
+  const p = S.propinas;
+  const partes = p.mozos.map((m) => ({ id: m.id, nombre: m.nombre, monto: Math.max(0, Math.round(Number(S.reparto[m.id]) || 0)) })).filter((x) => x.monto);
+  const suma = partes.reduce((s, x) => s + x.monto, 0);
+  if (!(await confirmar(`¿Repartir ${clp(suma)}?`, [...partes.map((x) => `${x.nombre}: ${clp(x.monto)}`), 'El sistema lo registra; el dinero lo entregas tú.'].join('\n'), 'Sí, repartir'))) return;
+  const r = await hacer(() => api('POST', '/api/propinas/repartir', { fondo: p.fondo, partes: partes.map(({ id, monto }) => ({ id, monto })) }), `Reparto guardado: ${clp(suma)}`);
+  if (r) { S.reparto = {}; render(); }
+}
+
+/* =========================================================
+   DUEÑO · PAGOS (conexión con Mercado Pago)
+   ========================================================= */
+const ESTADO_PAGO = { creando: 'Enviando', esperando: 'En la máquina', revisar: 'Por revisar', aprobado: 'Aprobado', rechazado: 'Rechazado', cancelado: 'Cancelado', vencido: 'Vencido', error: 'No se envió' };
+const serieMaquina = (id) => String(id).split('__').pop();
+function vistaPagos() {
+  const p = S.pagos;
+  const cab = `<div class="barra-vista"><div>${titulo('Pagos')}<div class="subtitulo">Conecta la máquina de Mercado Pago para que caja cobre débito y crédito desde el sistema.</div></div></div>`;
+  if (!p) return `<div class="dueno">${cab}<div class="vacio"><b>Cargando…</b></div></div>`;
+  const lista = p.conectado && p.maquina ? 'Lista para cobrar' : p.conectado ? 'Falta elegir la máquina' : 'Sin conectar';
+  return `<div class="dueno">${cab}${alertasPago(p.alertas)}
+    <div class="rejilla-2">
+      <section class="panel placa">
+        <h3>Mercado Pago</h3>
+        <p class="estado-mp ${p.conectado && p.maquina ? 'ok' : ''}"><b>${lista}</b>${p.maquina ? ` · máquina ${esc(serieMaquina(p.maquina))}` : ''}</p>
+        ${p.conectado ? `
+          <p class="panel-ayuda mp-ayuda">Elige la máquina que está en caja. El número es el que aparece en la etiqueta de atrás. Al elegirla queda en modo integrado: recibe los cobros desde este sistema.</p>
+          ${S.maquinas ? (S.maquinas.length ? `<ul class="mov-lista">${S.maquinas.map((m) => `<li><span>${esc(serieMaquina(m.id))}<small>${m.modo === 'PDV' ? 'Modo integrado' : 'Modo normal'}</small></span>
+            ${m.id === p.maquina ? '<b>En uso</b>' : `<button class="btn btn-sec" data-accion="elegir-maquina" data-maquina="${esc(m.id)}">Usar esta</button>`}</li>`).join('')}</ul>`
+            : '<p class="aviso-suave">Tu cuenta no tiene máquinas. Enciende la Point, inicia sesión con tu cuenta de Mercado Pago y vuelve a buscar.</p>') : ''}
+          <div class="acciones-mp"><button class="btn btn-principal" data-accion="buscar-maquinas">Buscar máquinas</button>
+          ${p.porVariable ? '' : '<button class="btn btn-peligro" data-accion="desconectar-mp">Desconectar</button>'}</div>`
+        : `<form id="form-mp-token" class="form-col" autocomplete="off">
+            <label class="campo">Access Token de producción<input type="password" name="token" required minlength="20" autocomplete="off" spellcheck="false" placeholder="APP_USR-…">
+              <small class="campo-ayuda">Se guarda cifrado y nunca se vuelve a mostrar. No lo compartas: da acceso a tu cuenta de Mercado Pago.</small></label>
+            <button class="btn btn-principal" type="submit">Conectar</button>
+          </form>`}
+      </section>
+      <section class="panel placa">
+        <h3>Cómo conectarla</h3>
+        <ol class="pasos-mp">
+          <li>Compra una máquina <b>Point Smart 2</b> y enciéndela con tu cuenta de vendedor de Mercado Pago.</li>
+          <li>En <a href="https://www.mercadopago.cl/developers/panel/app" target="_blank" rel="noopener noreferrer">Tus integraciones</a>, crea una aplicación para pagos presenciales con Point.</li>
+          <li>En esa cuenta crea tu local y una caja, y asocia la máquina a esa caja.</li>
+          <li>Copia el <b>Access Token de producción</b> y pégalo aquí.</li>
+          <li>Toca <b>Buscar máquinas</b>, elige la tuya y haz un cobro pequeño de prueba.</li>
+        </ol>
+        <p class="subtitulo">Mientras no esté conectada, caja puede cobrar con cualquier otro terminal y confirmar a mano.</p>
+      </section>
+    </div>
+    ${encabezado('Últimos cobros con tarjeta', 'Todos los intentos enviados a la máquina, también los que no se aprobaron.')}
+    <section class="panel placa">${p.ultimos.length ? `<div class="tabla-scroll"><table class="tabla-pagos"><thead><tr><th>Fecha</th><th>Mesa</th><th>Resultado</th><th>Tarjeta</th><th class="n">Propina</th><th class="n">Cobrado</th></tr></thead>
+      <tbody>${p.ultimos.map((x) => `<tr><td>${fechaHora(x.creado_en)}</td><td>${x.mesa}</td><td class="res-${x.estado}">${ESTADO_PAGO[x.estado] || x.estado}${x.manual ? ' <small>(a mano)</small>' : ''}</td>
+        <td>${x.tipo ? esc(nombreTarjeta(x)) : '—'}</td><td class="n">${clp(x.propina)}</td><td class="n">${clp(x.monto)}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="subtitulo">Aún no se envían cobros a la máquina.</p>'}</section>
+  </div>`;
 }
 
 /* =========================================================
@@ -1826,27 +2072,104 @@ document.addEventListener('click', async (e) => {
     }
 
     // caja
-    case 'sel-cuenta': S.cajaSel = id; S.recibido = ''; render(); break;
+    case 'sel-cuenta': S.cajaSel = id; S.recibido = ''; S.propina = ''; S.posAparte = false; S.pagoOk = null; render(); break;
     case 'metodo': S.metodo = el.dataset.metodo; render(); break;
     case 'recibido': S.recibido = String(Math.round(Number(el.dataset.monto))); render(); break;
+    case 'propina': S.propina = Number(el.dataset.monto) ? el.dataset.monto : ''; render(); break;
+    case 'pos-aparte': S.posAparte = !S.posAparte; render(); break;
+    case 'cerrar-pago-ok': S.pagoOk = null; render(); break;
     case 'imprimir': window.print(); break;
     case 'cobrar': {
       const c = S.cuentas.find((x) => x.id === id);
-      if (!c) break;
-      const cuerpo = { metodo: S.metodo, recibido: S.metodo === 'efectivo' && S.recibido !== '' ? Number(S.recibido) : null };
-      const detalle = [`Total: ${clp(c.total)}`, `Pago: ${METODOS[S.metodo]?.t || ''}`];
-      if (cuerpo.recibido != null) detalle.push(`Recibido: ${clp(cuerpo.recibido)} · Vuelto: ${clp(Math.max(0, cuerpo.recibido - c.total))}`);
+      if (!c || !puedeCobrar(c)) break;
+      const propina = propinaActual();
+      const aPagar = c.total + propina;
+      if (conMaquina()) {
+        // el cliente confirma en la máquina, así que aquí basta un toque
+        S.enviandoTarjeta = true; el.disabled = true; el.textContent = 'Enviando…';
+        const ok = await hacer(() => api('POST', `/api/cuentas/${id}/tarjeta`, { total: c.total, propina }));
+        S.enviandoTarjeta = false;
+        if (!ok) await refrescar();
+        else setTimeout(verPago, 60);
+        render();
+        break;
+      }
+      const cuerpo = { metodo: S.metodo, total: c.total, propina, recibido: S.metodo === 'efectivo' && S.recibido !== '' ? Number(S.recibido) : null };
+      const detalle = [propina ? `Cuenta ${clp(c.total)} + propina ${clp(propina)} = ${clp(aPagar)}` : `Total: ${clp(c.total)}`, `Pago: ${METODOS[S.metodo]?.t || ''}`];
+      if (cuerpo.recibido != null) detalle.push(`Recibido: ${clp(cuerpo.recibido)} · Vuelto: ${clp(Math.max(0, cuerpo.recibido - aPagar))}`);
       if (c.pendientes) detalle.push(`Atención: hay ${c.pendientes} boleto(s) sin servir. Cocina los seguirá preparando.`);
-      if (!(await confirmar(`¿Confirmar el cobro de la mesa ${c.mesa}?`, detalle.join('\n'), `Sí, cobrar ${clp(c.total)}`))) break;
+      if (!(await confirmar(`¿Confirmar el cobro de la mesa ${c.mesa}?`, detalle.join('\n'), `Sí, cobrar ${clp(aPagar)}`))) break;
       el.disabled = true;
       const r = await hacer(() => api('POST', `/api/cuentas/${id}/cobrar`, cuerpo));
       if (r) {
-        const vuelto = cuerpo.recibido != null ? cuerpo.recibido - r.total : 0;
-        toast(`Mesa ${c.mesa} cobrada: ${clp(r.total)}${vuelto > 0 ? ` · vuelto ${clp(vuelto)}` : ''}`, 'ok', 6000);
-        S.recibido = ''; S.cajaSel = null; render();
+        const vuelto = cuerpo.recibido != null ? cuerpo.recibido - r.total - r.propina : 0;
+        toast(`Mesa ${c.mesa} cobrada: ${clp(r.total + r.propina)}${vuelto > 0 ? ` · vuelto ${clp(vuelto)}` : ''}`, 'ok', 6000);
+        S.recibido = ''; S.propina = ''; S.posAparte = false; S.cajaSel = null; render();
       }
       break;
     }
+    case 'tarjeta-cancelar': {
+      el.disabled = true;
+      const r = await hacer(() => api('POST', `/api/tarjeta/${id}/cancelar`));
+      if (r?.mensaje) toast(r.mensaje, 'info', 9000);
+      break;
+    }
+    case 'tarjeta-resolver': {
+      const aprobado = el.dataset.ok === '1';
+      if (!(await confirmar(aprobado ? '¿La máquina muestra el pago aprobado?' : '¿Seguro que no se cobró?',
+        aprobado ? 'La cuenta quedará pagada con tarjeta.' : 'La mesa seguirá abierta para cobrarla de nuevo.', aprobado ? 'Sí, salió aprobado' : 'Sí, no se cobró', !aprobado))) break;
+      await hacer(() => api('POST', `/api/tarjeta/${id}/resolver`, { aprobado }));
+      break;
+    }
+    case 'alerta-vista': await hacer(() => api('POST', `/api/tarjeta/${id}/alerta-vista`)); break;
+    case 'propina-suelta':
+      abrirModal(`<form id="form-propina-suelta" autocomplete="off">
+        <div class="modal-cab"><h2>Agregar propina al fondo</h2></div>
+        <div class="modal-cuerpo"><label class="campo">Monto<input name="monto" type="number" inputmode="numeric" min="1" max="5000000" step="1" required autofocus>
+          <small class="campo-ayuda">Para propinas que quedaron en la mesa. Las que sumaste al cobrar ya están en el fondo.</small></label></div>
+        <div class="modal-pie"><button class="btn btn-sec" type="button" data-accion="cerrar-modal">Volver</button><button class="btn btn-principal" type="submit">Agregar</button></div>
+      </form>`);
+      break;
+
+    // dueño: propinas y pagos
+    case 'reparto-igual': {
+      // cada parte se redondea a $10 hacia abajo, porque no hay monedas menores; lo que sobra queda en el fondo
+      const n = S.propinas.mozos.length;
+      const parte = Math.floor(S.propinas.fondo / n / 10) * 10;
+      S.reparto = Object.fromEntries(S.propinas.mozos.map((m) => [m.id, parte ? String(parte) : '']));
+      render();
+      break;
+    }
+    case 'anular-reparto':
+      if (await confirmar('¿Anular este reparto?', `${clp(Number(el.dataset.monto))} vuelven al fondo. El reparto queda en el historial marcado como anulado.`, 'Sí, anular', true)) {
+        await hacer(() => api('POST', `/api/propinas/repartos/${id}/anular`), 'Reparto anulado');
+      }
+      break;
+    case 'quitar-suelta':
+      if (await confirmar('¿Quitar esta propina?', `Se descuentan ${clp(Number(el.dataset.monto))} del fondo. Úsalo solo si caja se equivocó.`, 'Sí, quitar', true)) {
+        await hacer(() => api('DELETE', `/api/propinas/sueltas/${id}`), 'Propina quitada');
+      }
+      break;
+    case 'buscar-maquinas': {
+      el.disabled = true; el.textContent = 'Buscando…';
+      const r = await hacer(() => api('GET', '/api/pagos/maquinas'));
+      if (r) S.maquinas = r.maquinas;
+      render();
+      break;
+    }
+    case 'elegir-maquina': {
+      el.disabled = true;
+      const r = await hacer(() => api('PUT', '/api/pagos/maquina', { id: el.dataset.maquina }), 'Máquina lista: caja ya puede cobrar con ella');
+      if (r) S.maquinas = null;
+      render();
+      break;
+    }
+    case 'desconectar-mp':
+      if (await confirmar('¿Desconectar Mercado Pago?', 'Se borra el Access Token guardado. Caja tendrá que confirmar las tarjetas a mano.', 'Sí, desconectar', true)) {
+        await hacer(() => api('DELETE', '/api/pagos/token'), 'Mercado Pago desconectado');
+        S.maquinas = null; render();
+      }
+      break;
 
     // dueño: carta
     case 'nuevo-plato': formPlato(null, Number(el.dataset.cat) || null); break;
@@ -1939,17 +2262,9 @@ document.addEventListener('input', (e) => {
   const v = e.target.value;
   if (campo === 'nota-boleto') { borrador(S.mesaSel).nota = v; guardarBorradores(); }
   if (campo === 'm-nota' && S.modalPlato) S.modalPlato.nota = v;
-  if (campo === 'recibido') {
-    S.recibido = v;
-    const c = S.cuentas.find((x) => x.id === S.cajaSel);
-    if (c) {
-      const ok = v === '' || Number(v) - c.total >= 0;
-      const vu = $('#vuelto');
-      if (vu) { vu.innerHTML = vueltoHtml(c.total); vu.classList.toggle('falta', !ok); }
-      const btn = $('#btn-cobrar');
-      if (btn) btn.disabled = !ok || sinTomar(c) > 0;
-    }
-  }
+  if (campo === 'recibido') { S.recibido = v; actualizarPago(); }
+  if (campo === 'propina') { S.propina = v; actualizarPago(); }
+  if (campo === 'reparto') { S.reparto[e.target.dataset.id] = v; actualizarReparto(); }
 });
 
 document.addEventListener('submit', async (e) => {
@@ -2005,6 +2320,23 @@ document.addEventListener('submit', async (e) => {
     if (await confirmar(`¿Agregar la mesa ${numero}?`, 'Aparecerá de inmediato para mozos y caja.', 'Sí, agregar')) {
       r = await hacer(() => api('POST', '/api/mesas', { numero }), `Mesa ${numero} agregada`);
     }
+    return;
+  }
+  if (f.id === 'form-propina-suelta') {
+    const monto = Math.round(Number(fd.get('monto')));
+    cerrarModal();
+    if (!(await confirmar(`¿Agregar ${clp(monto)} al fondo de propinas?`, 'Úsalo para propinas que no se sumaron al cobrar una mesa. No cuenta como venta.', 'Sí, agregar'))) return;
+    await hacer(() => api('POST', '/api/propinas/sueltas', { monto }), `${clp(monto)} agregados al fondo de propinas`);
+    return;
+  }
+  if (f.id === 'form-reparto') { await repartir(); if (boton?.isConnected) actualizarReparto(); return; }
+  if (f.id === 'form-mp-token') {
+    try {
+      const d = await api('PUT', '/api/pagos/token', { token: fd.get('token') });
+      f.reset(); S.maquinas = d.maquinas;
+      toast('Cuenta de Mercado Pago conectada. Ahora elige la máquina.', 'ok');
+      await refrescar();
+    } catch (err) { toast(err.message, 'error', 8000); if (boton?.isConnected) boton.disabled = false; }
     return;
   }
   if (f.id === 'form-dispositivo') {

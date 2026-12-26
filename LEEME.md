@@ -54,3 +54,10 @@ Todo se guarda en `datos/restaurante.db` (SQLite).
 - Para empezar de cero, apaga el servidor y borra `restaurante.db` (la llave puede quedarse).
 Los precios están en pesos chilenos y la pre-cuenta desglosa el IVA (19 %).
 Necesita Node.js 22.13 o una versión más reciente (no hay que instalar nada más).
+
+## Tarjetas y propinas
+
+- **Tarjeta:** el dueño conecta la máquina de Mercado Pago en **Pagos** (pasos en NUBE.md). Caja elige Tarjeta y toca **Enviar a la máquina**; la cuenta se cierra sola cuando el pago sale aprobado. Sin máquina conectada, caja cobra con otro terminal y confirma a mano.
+- **Si Mercado Pago no responde:** la pantalla pide mirar la máquina. Confirma solo si ahí se ve aprobado.
+- **Devoluciones:** se hacen desde la app de Mercado Pago. El sistema no las descuenta de los ingresos.
+- **Propinas:** caja las agrega al cobrar o con **Agregar propina**. Van a un fondo aparte de las ventas, que el dueño reparte en **Propinas**. El sistema registra el reparto; el dinero se entrega fuera de él.
