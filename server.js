@@ -650,14 +650,16 @@ ruta('POST', '/api/cuentas/(\\d+)/cobrar', ['caja'], (b, [id], u) => {
   if (cuenta.estado !== 'abierta') throw new ErrorApi(409, 'Esta cuenta ya fue cobrada');
   const metodo = METODOS.includes(b.metodo) ? b.metodo : null;
   if (!metodo) throw new ErrorApi(400, 'Elige un método de pago');
-  const { total } = detalleCuenta(cuenta);
+  const { total, pedidos } = detalleCuenta(cuenta);
+  // no se cobra lo que cocina aún no toma: el cliente pagaría platos que nadie está preparando
+  const sinTomar = pedidos.filter((p) => p.estado === 'pendiente').length;
+  if (sinTomar) {
+    throw new ErrorApi(409, `Cocina aún no toma ${sinTomar === 1 ? 'un boleto' : `${sinTomar} boletos`} de esta mesa. Para cobrar, cocina debe tomarlo o el mozo cancelarlo.`);
+  }
   const recibido = metodo === 'efectivo' && b.recibido != null && b.recibido !== '' ? Math.round(Number(b.recibido)) : null;
   if (recibido != null && (!Number.isFinite(recibido) || recibido < total)) throw new ErrorApi(400, 'El monto recibido no cubre el total');
-  transaccion(() => {
-    db.prepare(`UPDATE cuentas SET estado='pagada', pagada_en=?, total=?, metodo_pago=?, recibido=?, cajero=?, cajero_id=? WHERE id=?`)
-      .run(Date.now(), total, metodo, recibido, cifrar(u.nombre), u.id, cuenta.id);
-    db.prepare(`UPDATE pedidos SET estado='cancelado' WHERE cuenta_id=? AND estado='pendiente'`).run(cuenta.id);
-  });
+  db.prepare(`UPDATE cuentas SET estado='pagada', pagada_en=?, total=?, metodo_pago=?, recibido=?, cajero=?, cajero_id=? WHERE id=?`)
+    .run(Date.now(), total, metodo, recibido, cifrar(u.nombre), u.id, cuenta.id);
   avisar('cuenta_cobrada', { id: cuenta.id });
   return { ok: true, total };
 });

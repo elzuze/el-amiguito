@@ -1633,7 +1633,11 @@ function vistaCaja() {
   </div>`;
 }
 
+// boletos que cocina todavía no toma: mientras haya alguno, la mesa no se puede cobrar
+const sinTomar = (c) => c.pedidos.filter((p) => p.estado === 'pendiente').length;
+
 function detalleCaja(c) {
+  const bloqueados = sinTomar(c);
   const grupos = new Map();
   for (const p of c.pedidos) for (const it of p.items) {
     const k = `${it.nombre}|${it.precio}`;
@@ -1680,10 +1684,11 @@ function detalleCaja(c) {
           ${sugeridos.map((v) => `<button class="btn btn-sec" data-accion="recibido" data-monto="${v}">${clp(v)}</button>`).join('')}
         </div>
         <div class="vuelto ${listoPagar ? '' : 'falta'}" id="vuelto">${vueltoHtml(c.total)}</div>`
-        : '<div class="aviso-cocina">Pasa la tarjeta en el terminal (POS). Cuando el pago salga aprobado, confirma aquí.</div>'}
+        : bloqueados ? '' : '<div class="aviso-cocina">Pasa la tarjeta en el terminal (POS). Cuando el pago salga aprobado, confirma aquí.</div>'}
+      ${bloqueados ? `<div class="mensaje error" role="status"><b>Todavía no se puede cobrar.</b> Cocina aún no toma ${plural(bloqueados, 'boleto', 'boletos')} de esta mesa. Pide a cocina que lo tome o al mozo que lo cancele.</div>` : ''}
       <div class="acciones-pago">
         <button class="btn btn-sec" data-accion="imprimir">Imprimir</button>
-        <button class="btn btn-verde" data-accion="cobrar" data-id="${c.id}" id="btn-cobrar" ${listoPagar ? '' : 'disabled'}>${efectivo ? 'Cobrar' : 'Pago aprobado'} ${clp(c.total)}</button>
+        <button class="btn btn-verde" data-accion="cobrar" data-id="${c.id}" id="btn-cobrar" ${listoPagar && !bloqueados ? '' : 'disabled'}>${efectivo ? 'Cobrar' : 'Pago aprobado'} ${clp(c.total)}</button>
       </div>
     </div>`;
 }
@@ -1831,7 +1836,7 @@ document.addEventListener('click', async (e) => {
       const cuerpo = { metodo: S.metodo, recibido: S.metodo === 'efectivo' && S.recibido !== '' ? Number(S.recibido) : null };
       const detalle = [`Total: ${clp(c.total)}`, `Pago: ${METODOS[S.metodo]?.t || ''}`];
       if (cuerpo.recibido != null) detalle.push(`Recibido: ${clp(cuerpo.recibido)} · Vuelto: ${clp(Math.max(0, cuerpo.recibido - c.total))}`);
-      if (c.pendientes) detalle.push(`Atención: hay ${c.pendientes} boleto(s) sin servir. Los que cocina no empezó se cancelarán.`);
+      if (c.pendientes) detalle.push(`Atención: hay ${c.pendientes} boleto(s) sin servir. Cocina los seguirá preparando.`);
       if (!(await confirmar(`¿Confirmar el cobro de la mesa ${c.mesa}?`, detalle.join('\n'), `Sí, cobrar ${clp(c.total)}`))) break;
       el.disabled = true;
       const r = await hacer(() => api('POST', `/api/cuentas/${id}/cobrar`, cuerpo));
@@ -1942,7 +1947,7 @@ document.addEventListener('input', (e) => {
       const vu = $('#vuelto');
       if (vu) { vu.innerHTML = vueltoHtml(c.total); vu.classList.toggle('falta', !ok); }
       const btn = $('#btn-cobrar');
-      if (btn) btn.disabled = !ok;
+      if (btn) btn.disabled = !ok || sinTomar(c) > 0;
     }
   }
 });
