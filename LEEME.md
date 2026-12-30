@@ -57,7 +57,7 @@ Necesita Node.js 22.13 o una versión más reciente (no hay que instalar nada m�
 
 ## Tarjetas y propinas
 
-- **Tarjeta:** el dueño conecta la máquina de Mercado Pago en **Pagos** (pasos en NUBE.md). Caja elige Tarjeta y toca **Enviar a la máquina**; la cuenta se cierra sola cuando el pago sale aprobado. Sin máquina conectada, caja cobra con otro terminal y confirma a mano.
+- **Tarjeta:** el dueño conecta la máquina de Mercado Pago en **Pagos** (pasos en NUBE.md). Caja toca **Cobrar con tarjeta** y se abre una pantalla de espera; la cuenta se cierra sola cuando el pago sale aprobado. Sin máquina conectada, caja cobra con otro terminal y confirma a mano.
 - **Si Mercado Pago no responde:** la pantalla pide mirar la máquina. Confirma solo si ahí se ve aprobado.
 - **Devoluciones:** se hacen desde la app de Mercado Pago. El sistema no las descuenta de los ingresos.
 - **Propinas:** caja las agrega al cobrar o con **Agregar propina**. Van a un fondo aparte de las ventas, que el dueño reparte en **Propinas**. El sistema registra el reparto; el dinero se entrega fuera de él.
@@ -76,4 +76,4 @@ Necesita Node.js 22.13 o una versión más reciente (no hay que instalar nada m�
 3. Si el cliente está de acuerdo, toca **Cliente conforme · a caja**. Recién ahí la mesa aparece en caja.
 4. El cliente va a caja con el papel. El cajero ve la mesa, quién atendió (lo puede cambiar) y el monto, y cobra.
 
-Si el cliente pide algo más, la cuenta sale de caja y el mozo la confirma otra vez. Lo cobrado y la propina se suman al mozo que atendió: se ve en **Caja** y en **Rendimiento**. La propina igual va al fondo común.
+**Si piden algo más:** el mozo abre la mesa y toca **+ Otro** para repetir un plato, o **+** en cualquier plato de la carta, y luego **Enviar a cocina**. Se suma a la misma cuenta y cocina ve "La mesa pidió algo más". Si la cuenta ya estaba en caja, sale de ahí y el mozo la confirma otra vez. Lo cobrado y la propina se suman al mozo que atendió: se ve en **Caja** y en **Rendimiento**. La propina igual va al fondo común.

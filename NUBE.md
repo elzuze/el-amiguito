@@ -52,7 +52,7 @@ Railway cobra automáticamente a la tarjeta cada mes. Revisa el precio vigente e
    /data
    ```
    Sin el disco, los datos se borrarían en cada actualización.
-3. Railway vuelve a publicar solo. Espera a que el despliegue quede en verde (**Active**).
+3. Railway deja los cambios en espera: toca **Deploy** para aplicarlos. Espera a que el despliegue quede en verde (**Active**).
 
 ## Paso 5: la dirección
 

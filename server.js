@@ -253,7 +253,9 @@ function estadoGeneral() {
   const mozos = new Map(mozosActivos().map((t) => [t.id, t.nombre]));
   for (const m of mesas) m.mozo = mozos.get(m.mozo_id) || null;
   const activos = conItems(db.prepare(`
-    SELECT p.*, m.numero AS mesa, m.mozo_id AS mesa_mozo_id FROM pedidos p JOIN mesas m ON m.id = p.mesa_id
+    SELECT p.*, m.numero AS mesa, m.mozo_id AS mesa_mozo_id,
+      EXISTS (SELECT 1 FROM pedidos q WHERE q.cuenta_id = p.cuenta_id AND q.estado <> 'cancelado' AND q.creado_en < p.creado_en) AS agregado
+    FROM pedidos p JOIN mesas m ON m.id = p.mesa_id
     WHERE p.estado IN ('pendiente','preparando','listo')
     ORDER BY p.creado_en, p.id`).all());
   return { categorias, platos, mesas, pedidos: activos, alergenos: ALERGENOS, excepciones: EXCEPCIONES, tiempos: tiempos(), ahora: Date.now() };
