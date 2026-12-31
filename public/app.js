@@ -263,16 +263,16 @@ async function sondear() {
   } catch { if (S.sondeo) setConexion(false); }
 }
 function alCambio(d) {
-    if (d.tipo === 'nuevo_pedido' && S.vista === 'cocina') { sonar('cocina'); notificar(`Nuevo boleto · Mesa ${d.mesa}`, 'Llegó un pedido a cocina', `nuevo-${d.id}`); toast(`Nuevo boleto · Mesa ${d.mesa}`, 'info'); }
+    if (d.tipo === 'nuevo_pedido' && S.vista === 'cocina') { sonar('cocina'); notificar(`Nuevo boleto · Mesa ${d.mesa}`, 'Llegó un pedido a cocina', `nuevo-${d.id}`); cartel(`Nuevo boleto · Mesa ${d.mesa}`, 'info'); }
     if (d.tipo === 'cuenta_corregida' && d.enCocina && S.vista === 'cocina') { sonar('demora'); toast(`Mesa ${d.mesa}: quitaron 1 ${d.plato}`, 'error', 9000); }
   if (d.tipo === 'demora') avisoDemora(d);
     if (d.tipo === 'pedido_listo' && S.vista === 'mozo' && meToca(d)) {
       const mio = d.mozo_id === yo()?.id;
       sonar('mozo');
       notificar(`Mesa ${d.mesa}: listo para servir`, d.platos || '', `listo-${d.id}`);
-      toast(`${mio ? (d.parcial ? 'Ya salió parte de tu pedido' : 'Tu pedido está listo') : (d.parcial ? 'Salió parte de un pedido' : 'Pedido listo')} · Mesa ${d.mesa}: ${d.platos || ''}`, 'ok', 8000);
+      cartel(`${mio ? (d.parcial ? 'Ya salió parte de tu pedido' : 'Tu pedido está listo') : (d.parcial ? 'Salió parte de un pedido' : 'Pedido listo')} · Mesa ${d.mesa}: ${d.platos || ''}`, 'ok', 8000);
     }
-    if (d.tipo === 'cuenta_lista' && S.vista === 'caja') { sonar('mozo'); toast(`Mesa ${d.mesa} va a pagar ${clp(d.monto)}`, 'ok', 7000); }
+    if (d.tipo === 'cuenta_lista' && S.vista === 'caja') { sonar('mozo'); cartel(`Mesa ${d.mesa} va a pagar ${clp(d.monto)}`, 'ok', 7000); }
     if (d.tipo === 'pago_tarjeta' && S.vista === 'caja' && d.id) pagoCambio(d);
   programarRefresco();
 }
@@ -293,12 +293,15 @@ let audio;
 function prepararAudio() {
   try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch { /* sin audio */ }
 }
-// silencio: sin sonido, vibración ni notificaciones; los avisos en pantalla siguen. Se quita solo al volver a entrar
+// silencio: ni sonido, ni vibración, ni notificaciones, ni carteles que saltan. Los pedidos igual aparecen en su lista.
+// Se quita solo al volver a entrar
 const enSilencio = () => guardado.get('silencio', false);
 function botonSilencio() {
   const s = enSilencio();
-  return `<button class="btn-pantalla btn-silencio ${s ? 'en-silencio' : ''}" data-accion="silencio" aria-pressed="${s}" title="${s ? 'Activar el sonido' : 'Silenciar'}" aria-label="${s ? 'Avisos silenciados. Activar el sonido' : 'Silenciar los avisos'}">${icono(s ? 'campanaNo' : 'campana')}</button>`;
+  return `<button class="btn-pantalla btn-silencio ${s ? 'en-silencio' : ''}" data-accion="silencio" aria-pressed="${s}" title="${s ? 'Activar los avisos' : 'Silenciar los avisos'}" aria-label="${s ? 'Avisos silenciados. Activar los avisos' : 'Silenciar los avisos'}">${icono(s ? 'campanaNo' : 'campana')}</button>`;
 }
+// cartel de un aviso; en silencio no sale (los resultados de lo que uno mismo toca usan toast)
+function cartel(...datos) { if (!enSilencio()) toast(...datos); }
 function sonar(tipo) {
   if (enSilencio()) return;
   try {
@@ -344,11 +347,12 @@ function avisoDemora(d) {
   else if (d.para === 'mozo' && S.vista === 'mozo' && meToca(d)) t = `Mesa ${d.mesa}: el plato lleva ${d.minutos} min listo. Llévalo ya`;
   if (!t) return;
   sonar('demora');
-  toast(t, 'error', 10000);
+  cartel(t, 'error', 10000);
   notificar('Se está demorando', t, `demora-${d.id}`);
 }
 // franja fija con lo que está demorado ahora mismo
 function franjaDemoras() {
+  if (enSilencio()) return '';
   const cocina = S.vista === 'cocina';
   const tarde = (S.datos?.pedidos || []).filter((p) => p.estado !== 'listo' && (cocina || meToca(p))).map((p) => {
     const min = minutosDesde(p.creado_en);
@@ -359,7 +363,7 @@ function franjaDemoras() {
     <span>${tarde.slice(0, 5).map((x) => `Mesa ${x.mesa} (${tiempoTexto(x.desde)})`).join(' · ')}${tarde.length > 5 ? ` · y ${tarde.length - 5} más` : ''}</span></div>`;
 }
 function bloqueAvisos() {
-  const mudo = enSilencio() ? '<div class="pedir-avisos mudo"><span><b>Avisos silenciados.</b> Los pedidos llegan sin sonido.</span><button class="btn btn-sec" data-accion="silencio">Activar sonido</button></div>' : '';
+  const mudo = enSilencio() ? '<div class="pedir-avisos mudo"><span><b>Avisos silenciados.</b> Los pedidos llegan sin avisar.</span><button class="btn btn-sec" data-accion="silencio">Activar avisos</button></div>' : '';
   const pedir = puedeNotificar() && Notification.permission === 'default'
     ? '<div class="pedir-avisos"><span>Recibe los avisos aunque estés en otra app.</span><button class="btn btn-sec" data-accion="activar-avisos">Activar avisos</button></div>' : '';
   return `${mudo}<div id="demoras">${franjaDemoras()}</div>${mudo ? '' : pedir}`;
@@ -2567,7 +2571,8 @@ document.addEventListener('click', async (e) => {
       guardado.set('silencio', s);
       const b = $('.btn-silencio');
       if (b) b.outerHTML = botonSilencio();
-      toast(s ? 'Avisos silenciados en este equipo' : 'Sonido activado', s ? 'info' : 'ok');
+      $$('#toasts .toast').forEach((t) => t.remove()); // también los que ya estaban a la vista
+      toast(s ? 'Avisos silenciados en este equipo' : 'Avisos activados', s ? 'info' : 'ok', 2500);
       if (!s) sonar('mozo');
       render();
       break;
