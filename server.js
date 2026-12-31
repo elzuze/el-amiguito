@@ -33,7 +33,12 @@ const METODOS = ['efectivo', 'tarjeta'];
 
 // ---------- tiempo real ----------
 const clientes = new Set();
+// últimos avisos numerados, para quien no puede recibirlos en vivo (algunas redes y túneles los retienen)
+const recientes = [];
+let numeroAviso = Date.now();
 function avisar(tipo, datos = {}) {
+  recientes.push({ n: ++numeroAviso, tipo, ...datos });
+  if (recientes.length > 200) recientes.shift();
   const msg = `event: cambio\ndata: ${JSON.stringify({ tipo, ...datos })}\n\n`;
   for (const c of clientes) c.res.write(msg);
 }
@@ -590,6 +595,10 @@ ruta('POST', '/api/salir', TODOS, (b, p, u, token) => {
 });
 ruta('GET', '/api/yo', TODOS, (b, p, u) => ({ usuario: publico(u), expira_en: u.expira_en }));
 
+ruta('GET', '/api/cambios/(\\d+)', TODOS, (b, [desde]) => ({
+  n: numeroAviso,
+  avisos: Number(desde) ? recientes.filter((a) => a.n > Number(desde)) : [],
+}));
 ruta('GET', '/api/estado', TODOS, () => estadoGeneral());
 ruta('GET', '/api/cuentas', ['mozo', 'caja'], () => cuentasAbiertas());
 ruta('GET', '/api/ventas', ['caja'], () => ventasDeHoy());
@@ -1647,7 +1656,7 @@ async function atender(req, res) {
     if (!u) { res.writeHead(401); return res.end(); }
     if (clientes.size > 200) { res.writeHead(503); return res.end(); }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-    res.write('retry: 3000\n\n');
+    res.write('retry: 3000\n\nevent: hola\ndata: {}\n\n'); // "hola" confirma que los avisos en vivo sí llegan
     const cliente = { res, expira: u.expira_en, token: hashToken(tokenDe(req, url)), dispositivo: req.dispositivo?.id || null };
     clientes.add(cliente);
     req.on('close', () => clientes.delete(cliente));

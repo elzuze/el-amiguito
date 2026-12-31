@@ -231,12 +231,32 @@ function conectar() {
   S.eventos?.close();
   const es = new EventSource(`/api/eventos?token=${encodeURIComponent(S.sesion.token)}`);
   S.eventos = es;
-  es.onopen = () => { setConexion(true); refrescar(); };
-  es.onerror = () => { setConexion(false); verificarSesion(); };
+  es.onopen = () => refrescar();
+  es.addEventListener('hola', () => { setConexion(true); pararSondeo(); });
+  clearTimeout(S.esperaHola);
+  S.esperaHola = setTimeout(sondear, 5000);
+  es.onerror = () => { if (!S.sondeo) setConexion(false); verificarSesion(); clearTimeout(S.esperaHola); S.esperaHola = setTimeout(sondear, 5000); };
   es.addEventListener('sesion', () => terminarSesion('Tu turno terminó. Vuelve a entrar mañana.'));
   es.addEventListener('cambio', (e) => {
-    let d = {};
-    try { d = JSON.parse(e.data); } catch { /* sin datos */ }
+    try { alCambio(JSON.parse(e.data)); } catch { programarRefresco(); }
+  });
+}
+// si los avisos en vivo no llegan, se pregunta cada 3 segundos qué cambió
+function pararSondeo() { clearTimeout(S.esperaHola); clearTimeout(S.sondeo); S.sondeo = null; S.ultimoAviso = 0; }
+async function sondear() {
+  if (!S.sesion) return;
+  S.sondeo = setTimeout(sondear, 3000);
+  try {
+    const primera = !S.ultimoAviso;
+    const r = await api('GET', `/api/cambios/${S.ultimoAviso || 0}`);
+    if (!S.sondeo) return; // mientras tanto llegó la conexión en vivo
+    S.ultimoAviso = r.n;
+    setConexion(true);
+    r.avisos.forEach(alCambio);
+    if (primera) refrescar();
+  } catch { if (S.sondeo) setConexion(false); }
+}
+function alCambio(d) {
     if (d.tipo === 'nuevo_pedido' && S.vista === 'cocina') { sonar('cocina'); notificar(`Nuevo boleto · Mesa ${d.mesa}`, 'Llegó un pedido a cocina', `nuevo-${d.id}`); toast(`Nuevo boleto · Mesa ${d.mesa}`, 'info'); }
     if (d.tipo === 'demora') avisoDemora(d);
     if (d.tipo === 'pedido_listo' && S.vista === 'mozo' && meToca(d)) {
@@ -247,8 +267,7 @@ function conectar() {
     }
     if (d.tipo === 'cuenta_lista' && S.vista === 'caja') { sonar('mozo'); toast(`Mesa ${d.mesa} va a pagar ${clp(d.monto)}`, 'ok', 7000); }
     if (d.tipo === 'pago_tarjeta' && S.vista === 'caja' && d.id) pagoCambio(d);
-    programarRefresco();
-  });
+  programarRefresco();
 }
 function setConexion(ok) {
   const el = $('#conexion');
