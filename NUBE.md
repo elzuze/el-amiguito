@@ -16,7 +16,7 @@ Railway cobra automáticamente a la tarjeta cada mes. Revisa el precio vigente e
 
 ## Qué queda protegido
 
-- **Solo dispositivos autorizados.** Si alguien abre la dirección desde un equipo que no aprobaste, solo ve "Acceso restringido": no ve el nombre del restaurante, ni el logo, ni la pantalla de entrada.
+- **Solo dispositivos autorizados.** Si alguien abre la dirección desde un equipo que no aprobaste, solo ve "Acceso restringido": no ve el nombre del restaurante, ni el logo, ni la pantalla de entrada. (El ícono de la app sí es público para quien conozca su dirección exacta: los teléfonos lo piden sin identificarse al instalarla.)
 - **Código de instalación.** Nadie puede crear la cuenta del dueño antes que tú. El código aparece solo en los registros de Railway, que solo ves tú.
 - **HTTPS obligatorio.** Todo viaja cifrado, y el sistema no aparece en Google.
 - **Nombres del personal cifrados** con una llave que es una variable secreta, separada de la base de datos.

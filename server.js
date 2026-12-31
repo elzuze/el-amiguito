@@ -1562,7 +1562,8 @@ const TIPOS = {
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive',
 };
 
-const ARCHIVOS_ACCESO = new Set(['/acceso.html', '/acceso.js']);
+// los íconos van libres: el sistema del teléfono los pide sin identificarse al instalar la app
+const ARCHIVOS_ACCESO = new Set(['/acceso.html', '/acceso.js', '/img/icono-192.png', '/img/icono-512.png']);
 function archivoEstatico(req, res, url, sinCache = false) {
   let rel;
   try { rel = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end(); }

@@ -1192,3 +1192,6 @@ body { background-image: none; }
   .con-nav .nav { padding-left: 8px; gap: 0; }
   .con-nav .nav button { padding: 0 13px; }
 }
+.entrada-extra.btn { gap: 10px; }
+.btn-instalar { border-color: var(--oro-osc); color: var(--oro-claro); }
+@media (max-width: 760px) { .btn-instalar:not([hidden]) + .btn-pantalla { display: none; } }

@@ -47,6 +47,7 @@ const ICONOS = {
   salir: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
   pantalla: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   pantallaSalir: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+  instalar: '<path d="M12 3v11M7.5 10l4.5 4.5L16.5 10M4 16v4h16v-4"/>',
   seguridad: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
 };
 const icono = (n) => `<svg class="icono" viewBox="0 0 24 24" aria-hidden="true">${ICONOS[n] || ''}</svg>`;
@@ -449,6 +450,26 @@ async function iniciar() {
 
 let modoEntrada = { modo: 'entrar', nombre: '' };
 // dentro de la app Android (WebView) existe el puente window.ElAmiguitoApp
+let instalable = null; // aviso de Chrome de que ya se puede instalar (solo con HTTPS)
+const instalada = () => matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches && !document.fullscreenElement || navigator.standalone === true;
+const esIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const puedeInstalar = () => window.isSecureContext && !enApp() && !instalada();
+// en la cabecera solo se ofrece cuando de verdad se puede con un toque o, en iPhone, con la guía
+const ofreceInstalar = () => puedeInstalar() && (!!instalable || esIos());
+function actualizarInstalar() {
+  const b = $('.btn-instalar');
+  if (b) b.hidden = !ofreceInstalar();
+}
+function ayudaInstalar() {
+  const pasos = esIos()
+    ? ['Abre esta página en <b>Safari</b>.', 'Toca <b>Compartir</b>: el cuadrado con una flecha hacia arriba.', 'Baja y elige <b>Agregar a inicio</b>, y luego <b>Agregar</b>.', 'Ábrela desde su ícono. Si pide acceso, el dueño debe aprobarla una vez más: el iPhone la trata como otro equipo.']
+    : /Android/i.test(navigator.userAgent)
+      ? ['Abre esta página en <b>Chrome</b>.', 'Toca el menú <b>⋮</b>, arriba a la derecha.', 'Elige <b>Instalar app</b> o <b>Agregar a pantalla principal</b>.', 'Confirma y ábrela desde su ícono.']
+      : ['Abre esta página en <b>Chrome</b> o <b>Edge</b>.', 'Toca el ícono de instalar, a la derecha de la dirección, o el menú <b>⋮</b>.', 'Elige <b>Instalar El Amiguito</b>.'];
+  abrirModal(`<div class="modal-cab"><h2>Instalar la app</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
+    <div class="modal-cuerpo"><ol class="pasos-mp">${pasos.map((p) => `<li>${p}</li>`).join('')}</ol>${esIos() ? '' : '<p class="subtitulo">Si no aparece la opción, puede que ya esté instalada: búscala entre tus apps.</p>'}</div>
+    <div class="modal-pie"><button class="btn btn-principal" data-accion="cerrar-modal">Entendido</button></div>`);
+}
 const enApp = () => typeof window.ElAmiguitoApp === 'object' && window.ElAmiguitoApp !== null;
 
 function pantallaEntrada(modo, mensaje = '', nombre = '') {
@@ -489,7 +510,8 @@ function pantallaEntrada(modo, mensaje = '', nombre = '') {
           ${modo === 'primera' ? '<button class="btn-texto" type="button" data-accion="volver-entrada">No soy yo</button>' : ''}
         </form>
         ${enApp() ? '<button class="btn-texto entrada-extra" type="button" data-accion="cambiar-servidor">Conectar con otro servidor</button>'
-          : (/Android/i.test(navigator.userAgent) && modo !== 'configurar' ? '<a class="btn-texto entrada-extra" href="el-amiguito.apk" download>Instalar la app para Android</a>' : '')}
+          : puedeInstalar() ? `<button class="btn btn-sec entrada-extra" type="button" data-accion="instalar-app">${icono('instalar')}Instalar en este equipo</button>`
+          : (/Android/i.test(navigator.userAgent) && !window.isSecureContext && modo !== 'configurar' ? '<a class="btn-texto entrada-extra" href="el-amiguito.apk" download>Instalar la app para Android</a>' : '')}
       </div>
     </div>`;
   setTimeout(() => $('#form-entrada [autofocus]')?.focus(), 80);
@@ -547,6 +569,7 @@ function montarApp() {
       <div class="usuario">
         <span class="conexion" id="conexion" role="status" title="Conectando"></span>
         <div class="usuario-datos"><b>${esc(u.nombre)}</b><small>${esc(CARGOS[u.cargo])} · hasta las ${hora(S.sesion.expira_en)}</small></div>
+        <button class="btn-pantalla btn-instalar" data-accion="instalar-app" title="Instalar la app" aria-label="Instalar la app" ${ofreceInstalar() ? '' : 'hidden'}>${icono('instalar')}</button>
         ${document.fullscreenEnabled && !enApp() ? `<button class="btn-pantalla" data-accion="pantalla-completa" title="Pantalla completa" aria-label="Pantalla completa">${icono(document.fullscreenElement ? 'pantallaSalir' : 'pantalla')}</button>` : ''}
         <button class="btn-salir" data-accion="salir" title="Cerrar sesión">${icono('salir')}<span>Salir</span></button>
       </div>
@@ -981,7 +1004,7 @@ function vistaSeguridad() {
         <p class="subtitulo" style="margin-top:0">${g?.nube ? 'Desde cualquier lugar con internet, abre Chrome o Safari y escribe:' : 'Con el mismo WiFi del local, abre Chrome y escribe:'}</p>
         ${g ? (g.red.length ? g.red.map((d) => `<p class="direccion-red">${esc(d)}</p>`).join('') : '<p class="aviso-suave">Esta computadora no está conectada a ninguna red.</p>') : '<p class="subtitulo">Cargando…</p>'}
         ${g?.nube ? `<p class="subtitulo">Luego toca <b>Instalar app</b> (Chrome: menú ⋮ → Instalar app · iPhone: Compartir → Agregar a inicio). El dispositivo mostrará un código: apruébalo abajo, en <b>Dispositivos autorizados</b>.</p>
-          ${instalable ? '<button class="btn btn-sec" data-accion="instalar-app">Instalar en este dispositivo</button>' : ''}` : ''}
+          ${puedeInstalar() ? '<button class="btn btn-sec" data-accion="instalar-app">Instalar en este equipo</button>' : ''}` : ''}
         <div class="descarga-app"${g?.nube ? ' hidden' : ''}>
           <b>App para Android</b>
           <p>En cada tablet o celular Android, abre en Chrome:</p>
@@ -2406,7 +2429,13 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'instalar-app':
-      if (instalable) { instalable.prompt(); instalable = null; render(); }
+      if (instalable) {
+        const aviso = instalable;
+        instalable = null; // Chrome solo permite usarlo una vez
+        aviso.prompt();
+        await aviso.userChoice;
+        actualizarInstalar();
+      } else ayudaInstalar();
       break;
     case 'cerrar-sesiones':
       if (await confirmar('¿Cerrar todas las demás sesiones?', 'Todas las tablets y celulares tendrán que volver a entrar con su nombre y contraseña. Tu sesión sigue abierta.', 'Sí, cerrar sesiones', true)) {
@@ -2565,8 +2594,8 @@ window.addEventListener('hashchange', () => { if (S.sesion) cambiarVista(locatio
 document.addEventListener('visibilitychange', () => { if (!document.hidden) verificarSesion(); });
 
 /* ---------- app instalable y sin internet ---------- */
-let instalable = null; // evento de Chrome para instalar la app (solo con HTTPS)
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); instalable = e; if (S.vista === 'seguridad') render(); });
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); instalable = e; actualizarInstalar(); });
+window.addEventListener('appinstalled', () => { instalable = null; actualizarInstalar(); toast('App instalada. Ábrela desde su ícono.', 'ok', 7000); });
 if ('serviceWorker' in navigator && window.isSecureContext && !enApp()) {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
