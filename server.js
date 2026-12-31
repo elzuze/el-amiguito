@@ -967,7 +967,7 @@ ruta('POST', '/api/cuentas/(\\d+)/tarjeta', ['caja'], async (b, [id], u) => {
     if (claro) {
       guardarPago(pid, { estado: 'error', detalle: String(e.codigo || 'sin_conexion').slice(0, 60), verificar: 0, cerrado_en: Date.now() });
       throw new ErrorApi(502, e.enviado === false ? 'No hay conexión con Mercado Pago. Revisa el internet; no se cobró nada.'
-        : [401, 403].includes(e.status) ? 'Mercado Pago no reconoce la conexión. El dueño debe volver a conectarla en Pagos.'
+        : e.status === 401 ? 'Mercado Pago no reconoce la conexión. El dueño debe volver a conectarla en Pagos.'
           : `${e.message}. No se cobró nada.`);
     }
   } finally {
@@ -1041,7 +1041,7 @@ ruta('POST', '/api/cuentas/(\\d+)/imprimir', ['mozo', 'caja'], async (b, [id]) =
   } catch (e) {
     if (!(e instanceof ErrorMp)) throw e;
     throw new ErrorApi(502, e.status === 409 ? 'La máquina está ocupada. Termina lo que tiene en pantalla y vuelve a imprimir.'
-      : [401, 403].includes(e.status) ? 'Mercado Pago no reconoce la conexión. El dueño debe volver a conectarla en Pagos.'
+      : e.status === 401 ? 'Mercado Pago no reconoce la conexión. El dueño debe volver a conectarla en Pagos.'
         : !e.status ? 'No hay conexión con Mercado Pago. Revisa el internet y vuelve a imprimir.' : `${e.message}. No se imprimió.`);
   }
   return { ok: true };
@@ -1097,7 +1097,11 @@ ruta('POST', '/api/tarjeta/(\\d+)/alerta-vista', ['caja'], (b, [id]) => {
 // --- conexión con Mercado Pago (dueño) ---
 function errorDeMp(e) {
   if (e instanceof ErrorApi) return e;
-  if ([401, 403].includes(e.status)) return new ErrorApi(400, 'Mercado Pago no aceptó ese Access Token. Cópialo de nuevo desde Tus integraciones → Credenciales de producción.');
+  const texto = `${e.codigo} ${e.message}`;
+  if (/store_pos_not_found/.test(texto)) return new ErrorApi(409, 'La máquina no está unida a una sucursal y una caja. Créalas en Mercado Pago → Tu negocio, inicia sesión otra vez en la máquina y elígelas ahí.');
+  if (/terminal_not_allowed_action/.test(texto)) return new ErrorApi(409, 'Este modelo de máquina no permite recibir cobros desde la app. Tiene que ser una Point Smart 2.');
+  if (e.status === 412) return new ErrorApi(409, 'Esa caja de Mercado Pago ya tiene otra máquina en modo integrado. Crea otra caja y une esta máquina a ella.');
+  if (e.status === 401) return new ErrorApi(400, 'Mercado Pago no aceptó ese Access Token. Cópialo de nuevo desde Tus integraciones → Credenciales de producción.');
   return new ErrorApi(502, e.message || 'No se pudo hablar con Mercado Pago');
 }
 function sinCobrosEnCurso() {
@@ -1133,11 +1137,12 @@ ruta('PUT', '/api/pagos/maquina', DUENO, async (b) => {
   try {
     const m = (await mp.maquinas()).find((x) => x.id === String(b.id));
     if (!m) throw new ErrorApi(404, 'Esa máquina no está en tu cuenta de Mercado Pago');
+    const cambia = m.modo !== 'PDV' || leerConfig('mp_maquina') !== m.id;
     if (m.modo !== 'PDV') await mp.activarPdv(m.id);
     guardarConfig('mp_maquina', m.id);
+    avisar('pagos');
+    return { ok: true, reiniciar: cambia }; // el cambio de modo solo vale después de apagar y encender la máquina
   } catch (e) { throw errorDeMp(e); }
-  avisar('pagos');
-  return { ok: true };
 });
 ruta('DELETE', '/api/pagos/token', DUENO, () => {
   sinCobrosEnCurso();

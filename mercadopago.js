@@ -16,7 +16,7 @@ class ErrorMp extends Error {
 const SIN_ENVIAR = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 
 function crearCliente(token) {
-  async function pedir(metodo, ruta, { cuerpo, llave, cabeceras } = {}) {
+  async function pedir(metodo, ruta, { cuerpo, llave, cabeceras, sinRespuesta } = {}) {
     let r;
     let datos;
     try {
@@ -36,10 +36,12 @@ function crearCliente(token) {
       throw new ErrorMp('No hay conexión con Mercado Pago', { enviado: !SIN_ENVIAR.has(e?.cause?.code || e?.code) });
     }
     if (!r.ok) {
-      const codigo = String(datos?.errors?.[0]?.code || datos?.error || datos?.code || '').slice(0, 80);
-      throw new ErrorMp(`Mercado Pago respondió ${r.status}${codigo ? ` (${codigo})` : ''}`, { status: r.status, codigo });
+      const e = datos?.errors?.[0];
+      const codigo = String(e?.code || datos?.errorKey || datos?.error || datos?.code || '').slice(0, 80);
+      const motivo = String(e?.details?.[0] || e?.message || datos?.message || '').slice(0, 200);
+      throw new ErrorMp(`Mercado Pago respondió ${r.status}${codigo || motivo ? ` (${[codigo, motivo].filter(Boolean).join(': ')})` : ''}`, { status: r.status, codigo });
     }
-    if (!datos) throw new ErrorMp('Mercado Pago dio una respuesta que no se entiende', { status: r.status });
+    if (!datos && !sinRespuesta) throw new ErrorMp('Mercado Pago dio una respuesta que no se entiende', { status: r.status });
     return datos;
   }
 
@@ -49,7 +51,7 @@ function crearCliente(token) {
       return (d.data?.terminals || []).map((t) => ({ id: String(t.id), modo: String(t.operating_mode || '') }));
     },
     // modo PDV: la máquina espera los cobros que le manda este sistema
-    activarPdv: (id) => pedir('PATCH', '/terminals/v1/setup', { cuerpo: { terminals: [{ id, operating_mode: 'PDV' }] } }),
+    activarPdv: (id) => pedir('PATCH', '/terminals/v1/setup', { cuerpo: { terminals: [{ id, operating_mode: 'PDV' }] }, sinRespuesta: true }),
     // repetir la misma llave no crea un segundo cobro
     crearOrden: ({ llave, referencia, monto, maquina, descripcion }) => pedir('POST', '/v1/orders', {
       llave,

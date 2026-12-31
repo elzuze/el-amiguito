@@ -84,7 +84,7 @@ const S = {
   verTodas: false, // mozo: ver también las mesas de los demás
   vistoEn: {}, cocinaPrimera: true, ticketSel: null, marcados: {}, ocultarTicket: null,
   cajaSel: null, recibido: '', propina: '', propinaDe: '', posAparte: false, pagoOk: null, enviandoTarjeta: null, esperaMin: null, // esperaMin: cobro cuya pantalla de espera se dejó a un lado
-  cartaLista: null, propinas: null, pagos: null, maquinas: null, reparto: {},
+  errorMp: '', cartaLista: null, propinas: null, pagos: null, maquinas: null, reparto: {},
   modalPlato: null, lineaNueva: null,
   odos: new Map(),
   eventos: null,
@@ -1966,7 +1966,7 @@ function detalleCaja(c) {
       <div class="a-pagar" id="a-pagar">${resumenAPagar(c)}</div>
       ${fallido ? `<div class="mensaje error" role="status"><b>${esc(motivoTarjeta(fallido))}.</b> No se cobraron los ${clp(fallido.monto)}. Intenta de nuevo o usa otro método.</div>` : ''}
       <button class="btn btn-principal btn-cobrar" data-accion="cobrar-tarjeta" data-id="${c.id}" id="btn-tarjeta" ${puedeTarjeta(c) ? '' : 'disabled'}>${textoTarjeta(c)}</button>
-      ${conMaquina() ? '' : `<p class="subtitulo">${S.ventas?.maquina ? 'Usando otro terminal' : 'La máquina de Mercado Pago aún no está conectada'}: cobra en tu terminal y toca el botón cuando salga aprobado.</p>`}
+      ${conMaquina() ? '' : `<p class="subtitulo">${S.ventas?.maquina ? 'Usando otro terminal' : 'Falta elegir la máquina de Mercado Pago'}: cobra en otro terminal y toca el botón cuando salga aprobado.${!S.ventas?.maquina && esDueno() ? ' <a href="#pagos">Conectarla ahora</a>.' : !S.ventas?.maquina ? ' El dueño la conecta en Local → Pagos.' : ''}</p>`}
       <div class="separa-pago"><span>o en efectivo</span></div>
       <label class="campo">Con cuánto paga
         <input id="recibido" class="entrada" data-campo="recibido" type="number" inputmode="numeric" min="0" step="100" placeholder="${aPagar}" value="${esc(S.recibido)}">
@@ -2084,6 +2084,17 @@ async function repartir() {
    DUEÑO · PAGOS (conexión con Mercado Pago)
    ========================================================= */
 const ESTADO_PAGO = { creando: 'Enviando', esperando: 'En la máquina', revisar: 'Por revisar', aprobado: 'Aprobado', rechazado: 'Rechazado', cancelado: 'Cancelado', vencido: 'Vencido', error: 'No se envió' };
+async function elegirMaquina(id) {
+  S.errorMp = '';
+  try {
+    const r = await api('PUT', '/api/pagos/maquina', { id });
+    S.maquinas = null;
+    S.reiniciarMp = r.reiniciar;
+    toast('Máquina lista: caja ya puede cobrar con ella', 'ok', 7000);
+    await refrescar();
+  } catch (e) { S.errorMp = e.message; }
+  render();
+}
 const serieMaquina = (id) => String(id).split('__').pop();
 function vistaPagos() {
   const p = S.pagos;
@@ -2095,6 +2106,8 @@ function vistaPagos() {
       <section class="panel placa">
         <h3>Mercado Pago</h3>
         <p class="estado-mp ${p.conectado && p.maquina ? 'ok' : ''}"><b>${lista}</b>${p.maquina ? ` · máquina ${esc(serieMaquina(p.maquina))}` : ''}</p>
+        ${S.errorMp ? `<div class="mensaje error" role="alert"><b>No quedó lista.</b> ${esc(S.errorMp)}</div>` : ''}
+        ${S.reiniciarMp && p.maquina ? '<p class="aviso-suave">Ahora <b>apaga la máquina y vuelve a encenderla</b>. Hasta que lo hagas no recibirá los cobros.</p>' : ''}
         ${p.conectado ? `
           <p class="panel-ayuda mp-ayuda">Elige la máquina que está en caja. El número es el que aparece en la etiqueta de atrás. Al elegirla queda en modo integrado: recibe los cobros desde este sistema.</p>
           ${S.maquinas ? (S.maquinas.length ? `<ul class="mov-lista">${S.maquinas.map((m) => `<li><span>${esc(serieMaquina(m.id))}<small>${m.modo === 'PDV' ? 'Modo integrado' : 'Modo normal'}</small></span>
@@ -2387,16 +2400,17 @@ document.addEventListener('click', async (e) => {
       break;
     case 'buscar-maquinas': {
       el.disabled = true; el.textContent = 'Buscando…';
-      const r = await hacer(() => api('GET', '/api/pagos/maquinas'));
-      if (r) S.maquinas = r.maquinas;
+      S.errorMp = '';
+      try {
+        S.maquinas = (await api('GET', '/api/pagos/maquinas')).maquinas;
+        if (S.maquinas.length === 1 && S.maquinas[0].id !== S.pagos.maquina) await elegirMaquina(S.maquinas[0].id);
+      } catch (e) { S.errorMp = e.message; }
       render();
       break;
     }
     case 'elegir-maquina': {
       el.disabled = true;
-      const r = await hacer(() => api('PUT', '/api/pagos/maquina', { id: el.dataset.maquina }), 'Máquina lista: caja ya puede cobrar con ella');
-      if (r) S.maquinas = null;
-      render();
+      await elegirMaquina(el.dataset.maquina);
       break;
     }
     case 'desconectar-mp':
@@ -2608,9 +2622,11 @@ document.addEventListener('submit', async (e) => {
     try {
       const d = await api('PUT', '/api/pagos/token', { token: fd.get('token') });
       f.reset(); S.maquinas = d.maquinas;
-      toast('Cuenta de Mercado Pago conectada. Ahora elige la máquina.', 'ok');
+      S.errorMp = '';
       await refrescar();
-    } catch (err) { toast(err.message, 'error', 8000); if (boton?.isConnected) boton.disabled = false; }
+      if (d.maquinas.length === 1) await elegirMaquina(d.maquinas[0].id);
+      else toast('Cuenta de Mercado Pago conectada. Ahora elige la máquina.', 'ok');
+    } catch (err) { S.errorMp = err.message; render();  if (boton?.isConnected) boton.disabled = false; }
     return;
   }
   if (f.id === 'form-dispositivo') {

@@ -1201,3 +1201,5 @@ body { background-image: none; }
 #form-precios { display: flex; flex-direction: column; gap: 14px; }
 #form-precios .btn { align-self: flex-start; }
 .seccion-carta { scroll-margin-top: 110px; }
+.pago > .subtitulo a { color: var(--oro-claro); }
+.panel > .mensaje { margin-bottom: 12px; line-height: 1.45; }
