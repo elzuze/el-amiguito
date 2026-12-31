@@ -73,6 +73,7 @@
     {"nombre":"Jugo de Durazno","precio":3500,"contiene":[]}
   ]},
   {"nombre": "Bebidas", "platos": [
+    {"nombre":"Coca-Cola","precio":3500,"contiene":[],"version":2},
     {"nombre":"Inca Kola","precio":3500,"contiene":[]},
     {"nombre":"Bilz","precio":3500,"contiene":[]},
     {"nombre":"Pepsi","precio":3500,"contiene":[]},

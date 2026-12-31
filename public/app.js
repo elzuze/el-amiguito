@@ -77,7 +77,7 @@ const S = {
   cuentas: [], ventas: null, ingresos: null, trabajadores: [],
   hist: { tipo: 'mes', anio: new Date().getFullYear(), mes: new Date().getMonth() + 1 }, historial: null,
   rendPeriodo: 'mes', rendimiento: null,
-  mesaSel: null, catSel: null,
+  mesaSel: null, catSel: null, buscar: '',
   borradores: guardado.get('borradores', {}),
   hojaAbierta: false,
   ultimaDe: {}, // la última sección que se vio en cada apartado del dueño
@@ -1337,10 +1337,8 @@ function vistaMesas() {
 }
 
 function vistaMesa(mesa) {
-  const { categorias, platos } = S.datos;
+  const { categorias } = S.datos;
   if (!categorias.some((c) => c.id === S.catSel)) S.catSel = categorias[0]?.id ?? null;
-  const cat = categorias.find((c) => c.id === S.catSel);
-  const enCat = platos.filter((p) => p.categoria_id === S.catSel);
   const b = borrador(mesa.id);
   const total = totalBorrador(b);
   const cant = cantBorrador(b);
@@ -1356,11 +1354,9 @@ function vistaMesa(mesa) {
       </div>
       ${resumenCuentaMesa(mesa)}
       <div class="carta-cab"><h2>${mesa.cuenta_id ? 'Agregar a la mesa' : '¿Qué van a pedir?'}</h2><p class="subtitulo">Toca <b>+</b> para sumar uno. Toca el plato si hay alergias o una nota.</p></div>
-      <nav class="secciones" data-scroll="secciones" aria-label="Secciones de la carta">
-        ${categorias.map((c) => `<button class="seccion" aria-pressed="${c.id === S.catSel}" data-accion="cat" data-id="${c.id}">${esc(c.nombre)} <small>${platos.filter((p) => p.categoria_id === c.id).length}</small></button>`).join('')}
-      </nav>
-      ${enCat.length ? `<div class="platos">${enCat.map((p) => tarjetaPlato(p, cat)).join('')}</div>`
-        : `<div class="vacio"><b>Sin platos en ${esc(cat?.nombre || 'esta sección')}</b>El dueño puede agregarlos desde Carta.</div>`}
+      <div class="buscador"><input id="buscar-plato" class="entrada" data-campo="buscar-plato" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Buscar plato o bebida" aria-label="Buscar plato o bebida" value="${esc(S.buscar)}">
+        <button class="btn-texto" data-accion="borrar-busqueda" ${S.buscar ? '' : 'hidden'}>Borrar</button></div>
+      <div id="carta-mozo">${cartaMozo()}</div>
     </section>
 
     <aside class="boleto-col ${S.hojaAbierta ? 'abierta' : ''}" aria-label="Boleto de la mesa">
@@ -1384,6 +1380,43 @@ function vistaMesa(mesa) {
   </div>`;
 }
 
+// sin tildes ni mayúsculas, para encontrar "aji" o "limena"
+const paraBuscar = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function buscarPlatos(texto) {
+  const { categorias, platos } = S.datos;
+  const palabras = paraBuscar(texto).split(' ').filter(Boolean);
+  const seccion = new Map(categorias.map((c) => [c.id, paraBuscar(c.nombre)]));
+  const puntos = (p) => {
+    const nombre = paraBuscar(p.nombre);
+    const junto = nombre.replace(/ /g, '');
+    let total = p.disponible ? 0 : 10; // los agotados al final
+    for (const w of palabras) {
+      if (nombre.split(' ').some((x) => x.startsWith(w))) total += nombre.startsWith(w) ? 0 : 1;
+      else if (nombre.includes(w) || junto.includes(w)) total += 2;
+      else if (seccion.get(p.categoria_id)?.split(' ').some((x) => x.startsWith(w))) total += 4;
+      else return null;
+    }
+    return total;
+  };
+  return platos.map((p) => [puntos(p), p]).filter(([n]) => n != null).sort((a, b) => a[0] - b[0]).map(([, p]) => p);
+}
+// la carta por secciones o, si hay algo escrito, los resultados de toda la carta
+function cartaMozo() {
+  const { categorias, platos } = S.datos;
+  const cat = categorias.find((c) => c.id === S.catSel);
+  if (paraBuscar(S.buscar)) {
+    const r = buscarPlatos(S.buscar);
+    return r.length ? `<p class="subtitulo resultados" role="status">${plural(r.length, 'resultado', 'resultados')} en toda la carta</p>
+      <div class="platos">${r.map((p) => tarjetaPlato(p, categorias.find((c) => c.id === p.categoria_id))).join('')}</div>`
+      : `<div class="vacio"><b>No hay nada con “${esc(S.buscar)}”</b>Prueba con menos letras o borra la búsqueda para ver las secciones.</div>`;
+  }
+  const enCat = platos.filter((p) => p.categoria_id === S.catSel);
+  return `<nav class="secciones" data-scroll="secciones" aria-label="Secciones de la carta">
+        ${categorias.map((c) => `<button class="seccion" aria-pressed="${c.id === S.catSel}" data-accion="cat" data-id="${c.id}">${esc(c.nombre)} <small>${platos.filter((p) => p.categoria_id === c.id).length}</small></button>`).join('')}
+      </nav>
+      ${enCat.length ? `<div class="platos">${enCat.map((p) => tarjetaPlato(p, cat)).join('')}</div>`
+        : `<div class="vacio"><b>Sin platos en ${esc(cat?.nombre || 'esta sección')}</b>El dueño puede agregarlos desde Carta.</div>`}`;
+}
 function tarjetaPlato(p, cat) {
   const ninos = cat?.es_ninos;
   const enPedido = (S.borradores[S.mesaSel]?.items || []).filter((it) => it.plato_id === p.id).reduce((s, it) => s + it.cantidad, 0);
@@ -2217,7 +2250,8 @@ document.addEventListener('click', async (e) => {
     }
 
     // mozo
-    case 'abrir-mesa': S.mesaSel = id; S.hojaAbierta = false; S.animarTitulo = true; render(); window.scrollTo({ top: 0 }); break;
+    case 'borrar-busqueda': S.buscar = ''; render(); $('#buscar-plato')?.focus(); break;
+    case 'abrir-mesa': S.mesaSel = id; S.buscar = ''; S.hojaAbierta = false; S.animarTitulo = true; render(); window.scrollTo({ top: 0 }); break;
     case 'volver': S.mesaSel = null; S.hojaAbierta = false; S.animarTitulo = true; render(); break;
     case 'cat': if (S.catSel !== id) S.cambioCat = true; S.catSel = id; render(); break;
     case 'elegir-plato': abrirPlato(id); break;
@@ -2525,6 +2559,12 @@ document.addEventListener('input', (e) => {
   const v = e.target.value;
   if (campo === 'nota-boleto') { borrador(S.mesaSel).nota = v; guardarBorradores(); }
   if (campo === 'm-nota' && S.modalPlato) S.modalPlato.nota = v;
+  if (campo === 'buscar-plato') {
+    // solo cambia la lista: si se redibujara todo, en el celular se cerraría el teclado
+    S.buscar = v;
+    $('#carta-mozo').innerHTML = cartaMozo();
+    $('[data-accion="borrar-busqueda"]').hidden = !v;
+  }
   if (campo === 'recibido') { S.recibido = v; actualizarPago(); }
   if (campo === 'propina') { S.propina = v; actualizarPago(); }
   if (campo === 'cuenta-propina' && S.modalCuenta) {

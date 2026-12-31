@@ -1257,7 +1257,29 @@ ruta('PUT', '/api/platos/precios', DUENO, (b) => {
 function cartaImpresa() {
   try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'carta.json'), 'utf8')); } catch { return []; }
 }
+const versionCarta = () => Math.max(1, ...cartaImpresa().flatMap((s) => s.platos.map((p) => p.version || 1)));
 const platosPorNombre = () => new Map(db.prepare('SELECT * FROM platos WHERE activo = 1').all().map((p) => [normalizarNombre(p.nombre), p]));
+// productos sumados a carta.json después de cargarla: se agregan una sola vez al arrancar (si el dueño los borra, no vuelven)
+function agregarNovedades() {
+  const tiene = Number(leerConfig('carta_version')) || 1;
+  if (!leerConfig('carta_cargada') || tiene >= versionCarta()) return;
+  transaccion(() => {
+    const actuales = platosPorNombre();
+    const secciones = db.prepare('SELECT * FROM categorias').all();
+    for (const s of cartaImpresa()) {
+      // la sección puede haber cambiado de nombre: se busca también por dónde están sus otros platos
+      const cat = secciones.find((c) => normalizarNombre(c.nombre) === normalizarNombre(s.nombre))?.id
+        ?? s.platos.map((p) => actuales.get(normalizarNombre(p.nombre))?.categoria_id).find(Boolean);
+      for (const p of s.platos) {
+        if (!cat || (p.version || 1) <= tiene || actuales.has(normalizarNombre(p.nombre))) continue;
+        db.prepare('INSERT INTO platos (categoria_id, nombre, descripcion, precio, alergenos, disponible, creado_en) VALUES (?,?,?,?,?,?,?)')
+          .run(cat, p.nombre, '', p.precio ?? 0, JSON.stringify(p.contiene), p.precio == null ? 0 : 1, Date.now());
+      }
+    }
+    guardarConfig('carta_version', String(versionCarta()));
+  });
+}
+agregarNovedades();
 ruta('GET', '/api/carta/lista', DUENO, () => {
   if (leerConfig('carta_cargada')) return { cargada: true };
   const actuales = platosPorNombre();
@@ -1295,6 +1317,7 @@ ruta('POST', '/api/carta/cargar', DUENO, () => {
       }
     });
     guardarConfig('carta_cargada', '1');
+    guardarConfig('carta_version', String(versionCarta()));
   });
   avisar('carta');
   return { ok: true };
