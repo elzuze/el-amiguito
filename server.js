@@ -799,13 +799,12 @@ ruta('POST', '/api/cuentas/(\\d+)/reabrir', ['mozo', 'caja'], (b, [id]) => {
   avisar('cuenta_reabierta', { id: cuenta.id });
   return { ok: true };
 });
-// quitar un plato de la cuenta, de a uno. El mozo, mientras la mesa sigue con él; caja, cuando ya la recibió.
+// quitar un plato de la cuenta, de a uno. El dueño, en cualquier momento antes de cobrar; caja, cuando ya la recibió.
 // Si cocina aún no lo empieza es solo una corrección; si ya lo empezó, pide motivo y queda registrado para el dueño.
 const MOTIVOS_QUITAR = ['no_servido', 'cliente', 'error', 'cortesia'];
-ruta('POST', '/api/cuentas/(\\d+)/quitar', ['mozo', 'caja'], (b, [id], u) => {
+ruta('POST', '/api/cuentas/(\\d+)/quitar', ['caja'], (b, [id], u) => {
   const { cuenta, total } = cuentaAbierta(id, b);
   if (u.cargo === 'caja' && !cuenta.confirmada_en) throw new ErrorApi(409, 'El mozo aún no manda esta cuenta a caja');
-  if (u.cargo === 'mozo' && cuenta.confirmada_en) throw new ErrorApi(409, 'La cuenta ya está en caja. Toca Corregir para que vuelva a ti.');
   const item = db.prepare(`SELECT i.*, p.estado FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id
                            WHERE p.cuenta_id = ? AND p.estado <> 'cancelado' AND i.plato_id = ? AND i.precio = ?
                            ORDER BY CASE p.estado WHEN 'pendiente' THEN 0 WHEN 'preparando' THEN 1 WHEN 'listo' THEN 2 ELSE 3 END, i.id DESC LIMIT 1`)
@@ -813,7 +812,7 @@ ruta('POST', '/api/cuentas/(\\d+)/quitar', ['mozo', 'caja'], (b, [id], u) => {
   if (!item) throw new ErrorApi(404, 'Ese plato ya no está en la cuenta');
   const empezado = item.estado !== 'pendiente';
   if (empezado && b.motivo == null) throw new ErrorApi(409, 'Cocina ya empezó ese plato. Toca Quitar otra vez y elige el motivo.');
-  if (empezado && (!MOTIVOS_QUITAR.includes(b.motivo) || (u.cargo === 'mozo' && b.motivo === 'cortesia'))) throw new ErrorApi(400, 'Elige por qué se quita');
+  if (empezado && !MOTIVOS_QUITAR.includes(b.motivo)) throw new ErrorApi(400, 'Elige por qué se quita');
   const nuevo = total - item.precio;
   // si la propina era el 10% se recalcula; si era otro monto se respeta, sin pasar del nuevo total
   const diez = (n) => Math.round(n / 100) * 10;

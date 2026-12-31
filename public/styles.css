@@ -1270,3 +1270,5 @@ a.btn { text-decoration: none; }
   .usuario { gap: 7px; }
 }
 @media (max-width: 440px) { .cabecera-logo { height: 32px; } .seccion-unica { font-size: 20px; gap: 6px; } }
+.caja-platos .cuenta-platos { margin: 0; }
+.caja-platos + .a-pagar { border-top: 0; }
