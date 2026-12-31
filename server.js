@@ -1227,12 +1227,70 @@ ruta('PUT', '/api/platos/(\\d+)', DUENO, (b, [id]) => {
   return { ok: true };
 });
 ruta('POST', '/api/platos/(\\d+)/disponible', DUENO, (b, [id]) => {
+  if (b.disponible && !db.prepare('SELECT precio FROM platos WHERE id = ?').get(entero(id))?.precio) throw new ErrorApi(409, 'Primero ponle precio a este plato');
   db.prepare('UPDATE platos SET disponible = ? WHERE id = ?').run(b.disponible ? 1 : 0, entero(id));
   avisar('carta');
   return { ok: true };
 });
 ruta('DELETE', '/api/platos/(\\d+)', DUENO, (b, [id]) => {
   db.prepare('UPDATE platos SET activo = 0 WHERE id = ?').run(entero(id));
+  avisar('carta');
+  return { ok: true };
+});
+
+// pone precio a varios platos a la vez y los deja disponibles
+ruta('PUT', '/api/platos/precios', DUENO, (b) => {
+  const precios = (Array.isArray(b.precios) ? b.precios : []).map((x) => ({ id: entero(x.id), precio: entero(x.precio) }));
+  if (!precios.length) throw new ErrorApi(400, 'Escribe al menos un precio');
+  if (precios.some((x) => x.precio <= 0 || x.precio > 10000000)) throw new ErrorApi(400, 'Revisa los precios');
+  transaccion(() => { for (const x of precios) db.prepare('UPDATE platos SET precio = ?, disponible = 1 WHERE id = ? AND activo = 1').run(x.precio, x.id); });
+  avisar('carta');
+  return { guardados: precios.length };
+});
+
+// ---------- carta impresa del restaurante (carta.json): se carga una vez con un botón ----------
+function cartaImpresa() {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'carta.json'), 'utf8')); } catch { return []; }
+}
+const platosPorNombre = () => new Map(db.prepare('SELECT * FROM platos WHERE activo = 1').all().map((p) => [normalizarNombre(p.nombre), p]));
+ruta('GET', '/api/carta/lista', DUENO, () => {
+  if (leerConfig('carta_cargada')) return { cargada: true };
+  const actuales = platosPorNombre();
+  const platos = cartaImpresa().flatMap((s) => s.platos);
+  return {
+    cargada: !platos.length, secciones: cartaImpresa().length, total: platos.length, sinPrecio: platos.filter((p) => p.precio == null).length,
+    cambian: platos.filter((p) => p.precio != null && actuales.has(normalizarNombre(p.nombre)) && actuales.get(normalizarNombre(p.nombre)).precio !== p.precio)
+      .map((p) => ({ nombre: p.nombre, antes: actuales.get(normalizarNombre(p.nombre)).precio, ahora: p.precio })),
+  };
+});
+ruta('POST', '/api/carta/cargar', DUENO, () => {
+  if (leerConfig('carta_cargada')) throw new ErrorApi(409, 'La carta ya se cargó');
+  const carta = cartaImpresa();
+  if (!carta.length) throw new ErrorApi(404, 'No se encontró la carta');
+  transaccion(() => {
+    const actuales = platosPorNombre();
+    db.prepare('UPDATE categorias SET orden = orden + 100').run(); // las secciones propias quedan al final
+    carta.forEach((s, i) => {
+      const todas = db.prepare('SELECT * FROM categorias').all();
+      const igual = (n) => todas.find((c) => normalizarNombre(c.nombre) === normalizarNombre(n));
+      // aprovecha las secciones de fábrica ("Platos", "Menú niños") en vez de duplicarlas
+      const existe = igual(s.nombre) || (s.antes && igual(s.antes)) || (s.ninos && todas.find((c) => c.es_ninos));
+      let cat = existe?.id;
+      if (cat) db.prepare('UPDATE categorias SET nombre = ?, orden = ?, es_ninos = ? WHERE id = ?').run(s.nombre, i + 1, s.ninos ? 1 : 0, cat);
+      else cat = db.prepare('INSERT INTO categorias (nombre, orden, es_ninos) VALUES (?,?,?)').run(s.nombre, i + 1, s.ninos ? 1 : 0).lastInsertRowid;
+      for (const p of s.platos) {
+        const ya = actuales.get(normalizarNombre(p.nombre));
+        if (ya) {
+          const contiene = lista([...JSON.parse(ya.alergenos), ...p.contiene], ALERGENOS);
+          db.prepare('UPDATE platos SET categoria_id = ?, precio = ?, alergenos = ? WHERE id = ?').run(cat, p.precio ?? ya.precio, JSON.stringify(contiene), ya.id);
+        } else {
+          db.prepare('INSERT INTO platos (categoria_id, nombre, descripcion, precio, alergenos, disponible, creado_en) VALUES (?,?,?,?,?,?,?)')
+            .run(cat, p.nombre, '', p.precio ?? 0, JSON.stringify(p.contiene), p.precio == null ? 0 : 1, Date.now());
+        }
+      }
+    });
+    guardarConfig('carta_cargada', '1');
+  });
   avisar('carta');
   return { ok: true };
 });

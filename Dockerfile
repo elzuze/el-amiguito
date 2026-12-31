@@ -11,7 +11,7 @@ ENV NODE_ENV=production \
     NODE_NO_WARNINGS=1
 
 WORKDIR /app
-COPY package.json server.js db.js cifrado.js mercadopago.js recuperar-dueno.js ./
+COPY package.json server.js db.js cifrado.js mercadopago.js carta.json recuperar-dueno.js ./
 COPY public ./public
 
 EXPOSE 3000

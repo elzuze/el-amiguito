@@ -1198,3 +1198,6 @@ body { background-image: none; }
 .clave-campo { position: relative; display: block; }
 .clave-campo input { width: 100%; padding-right: 92px; }
 .clave-campo .btn-texto { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); min-height: 44px; }
+#form-precios { display: flex; flex-direction: column; gap: 14px; }
+#form-precios .btn { align-self: flex-start; }
+.seccion-carta { scroll-margin-top: 110px; }

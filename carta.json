@@ -1,0 +1,86 @@
+[
+  {"nombre": "Entradas Frías", "platos": [
+    {"nombre":"Causa Limeña","precio":12500,"contiene":[]},
+    {"nombre":"Causa de Pollo","precio":9990,"contiene":[]},
+    {"nombre":"Causa de Atún","precio":9990,"contiene":["pescado"]},
+    {"nombre":"Ceviche de Pescado","precio":11500,"contiene":["pescado","picante"]},
+    {"nombre":"Ceviche Mixto","precio":12900,"contiene":["pescado","mariscos","picante"]},
+    {"nombre":"Leche de Tigre","precio":8500,"contiene":["pescado","picante"]}
+  ]},
+  {"nombre": "Entradas Calientes", "platos": [
+    {"nombre":"Chicharrón de Pescado","precio":null,"contiene":["pescado"]},
+    {"nombre":"Chicharrón de Pollo","precio":null,"contiene":[]},
+    {"nombre":"Chicharrón Mixto","precio":null,"contiene":[]}
+  ]},
+  {"nombre": "Pescados y Mariscos", "platos": [
+    {"nombre":"Arroz con Mariscos","precio":13500,"contiene":["mariscos"]},
+    {"nombre":"Pescado a lo Macho","precio":12500,"contiene":["pescado","mariscos","picante"]},
+    {"nombre":"Filete a lo Macho","precio":12900,"contiene":["mariscos","picante"]},
+    {"nombre":"Trío Marino","precio":13900,"contiene":["pescado","mariscos"]},
+    {"nombre":"Dúo Marino","precio":12900,"contiene":["pescado","mariscos"]},
+    {"nombre":"Pescado en Salsa de Camarones","precio":12900,"contiene":["pescado","mariscos"]},
+    {"nombre":"Pescado al Pirata","precio":12500,"contiene":["pescado"]}
+  ]},
+  {"nombre": "Platos de Fondo", "antes": "Platos", "platos": [
+    {"nombre":"Típico del Perú","precio":null,"contiene":[]},
+    {"nombre":"Lomo Saltado","precio":null,"contiene":[]},
+    {"nombre":"Pollo Saltado","precio":null,"contiene":[]},
+    {"nombre":"Ají de Gallina","precio":null,"contiene":["lacteos","mani","gluten"]},
+    {"nombre":"Fettuccini a la Huancaína","precio":null,"contiene":["gluten","lacteos"]},
+    {"nombre":"Arroz Chaufa de Pollo","precio":null,"contiene":["huevo","gluten"]},
+    {"nombre":"Arroz Chaufa de Carne","precio":null,"contiene":["huevo","gluten"]},
+    {"nombre":"Arroz Chaufa de Mariscos","precio":null,"contiene":["mariscos","huevo","gluten"]},
+    {"nombre":"Arroz Chaufa de Tres Sabores","precio":null,"contiene":["huevo","gluten"]}
+  ]},
+  {"nombre": "Ceviches", "platos": [
+    {"nombre":"Ceviche de Reineta","precio":13000,"contiene":["pescado","picante"]},
+    {"nombre":"Ceviche Sabor Perú","precio":13900,"contiene":["pescado","picante"]},
+    {"nombre":"Ceviche Carretillero","precio":12500,"contiene":["pescado","picante"]},
+    {"nombre":"Ceviche de la Casa","precio":12900,"contiene":["pescado","picante"]},
+    {"nombre":"Trío de Ceviches","precio":13900,"contiene":["pescado","mariscos","picante"]}
+  ]},
+  {"nombre": "Causas", "platos": [
+    {"nombre":"Trío de Causa","precio":13500,"contiene":[]},
+    {"nombre":"Causa de Camarones al Estilo Chef","precio":12500,"contiene":["mariscos"]},
+    {"nombre":"Causa Acevichada","precio":10990,"contiene":["pescado"]}
+  ]},
+  {"nombre": "Pastas", "platos": [
+    {"nombre":"Fettuccini con Filete","precio":13000,"contiene":["gluten"]},
+    {"nombre":"Fettuccini Tres Sabores","precio":13000,"contiene":["gluten"]},
+    {"nombre":"Timbal de Camarones","precio":13900,"contiene":["mariscos","gluten"]},
+    {"nombre":"Fettuccini Oriental de Salmón","precio":13000,"contiene":["pescado","gluten"]},
+    {"nombre":"Fettuccini Oriental de Pescado","precio":12000,"contiene":["pescado","gluten"]}
+  ]},
+  {"nombre": "Sopas", "platos": [
+    {"nombre":"Parihuela","precio":13000,"contiene":["pescado","mariscos"]},
+    {"nombre":"Dieta de Pollo","precio":10000,"contiene":[]},
+    {"nombre":"Chupe de Camarones","precio":12000,"contiene":["mariscos","lacteos"]},
+    {"nombre":"Chupe de Pescado","precio":11200,"contiene":["pescado","lacteos"]},
+    {"nombre":"Sudado de Pescado","precio":11200,"contiene":["pescado"]}
+  ]},
+  {"nombre": "Para Niños", "ninos": true, "platos": [
+    {"nombre":"Filete de Pollo","precio":8000,"contiene":[]},
+    {"nombre":"Pechuga a la Plancha","precio":9000,"contiene":[]},
+    {"nombre":"Suprema de Pollo","precio":9500,"contiene":[]},
+    {"nombre":"Filetito de Pescado","precio":8500,"contiene":["pescado"]}
+  ]},
+  {"nombre": "Jugos", "platos": [
+    {"nombre":"Jugo de Chirimoya","precio":3500,"contiene":[]},
+    {"nombre":"Jugo de Maracuyá","precio":3500,"contiene":[]},
+    {"nombre":"Jugo de Piña","precio":3500,"contiene":[]},
+    {"nombre":"Jugo de Frutilla","precio":3500,"contiene":[]},
+    {"nombre":"Jugo de Mango","precio":3500,"contiene":[]},
+    {"nombre":"Jugo de Durazno","precio":3500,"contiene":[]}
+  ]},
+  {"nombre": "Bebidas", "platos": [
+    {"nombre":"Inca Kola","precio":3500,"contiene":[]},
+    {"nombre":"Bilz","precio":3500,"contiene":[]},
+    {"nombre":"Pepsi","precio":3500,"contiene":[]},
+    {"nombre":"Kem","precio":3500,"contiene":[]}
+  ]},
+  {"nombre": "Licores", "platos": [
+    {"nombre":"Pisco Sour Peruano","precio":5990,"contiene":["huevo"]},
+    {"nombre":"Cerveza Corona","precio":2990,"contiene":["gluten"]},
+    {"nombre":"Cerveza Heineken","precio":2990,"contiene":["gluten"]}
+  ]}
+]

@@ -84,7 +84,7 @@ const S = {
   verTodas: false, // mozo: ver también las mesas de los demás
   vistoEn: {}, cocinaPrimera: true, ticketSel: null, marcados: {}, ocultarTicket: null,
   cajaSel: null, recibido: '', propina: '', propinaDe: '', posAparte: false, pagoOk: null, enviandoTarjeta: null, esperaMin: null, // esperaMin: cobro cuya pantalla de espera se dejó a un lado
-  propinas: null, pagos: null, maquinas: null, reparto: {},
+  cartaLista: null, propinas: null, pagos: null, maquinas: null, reparto: {},
   modalPlato: null, lineaNueva: null,
   odos: new Map(),
   eventos: null,
@@ -207,6 +207,7 @@ async function refrescar() {
         historial: v === 'historial' ? api('GET', S.hist.tipo === 'mes' ? `/api/historial/mes/${S.hist.anio}/${S.hist.mes}` : `/api/historial/anio/${S.hist.anio}`) : null,
         rendimiento: v === 'rendimiento' ? api('GET', `/api/rendimiento/${S.rendPeriodo}`) : null,
         trabajadores: v === 'personal' || v === 'mesas' ? api('GET', '/api/trabajadores') : null,
+        cartaLista: v === 'carta' && !S.cartaLista?.cargada ? api('GET', '/api/carta/lista') : null,
         propinas: v === 'propinas' ? api('GET', '/api/propinas') : null,
         pagos: v === 'pagos' ? api('GET', '/api/pagos') : null,
         seguridad: v === 'seguridad' ? api('GET', '/api/seguridad') : null,
@@ -1119,6 +1120,24 @@ function formTrabajador(t) {
 /* =========================================================
    DUEÑO · CARTA
    ========================================================= */
+function cargarCarta() {
+  const c = S.cartaLista;
+  if (!c || c.cargada) return '';
+  return `<section class="panel placa"><h3>Tu carta está lista para cargar</h3>
+    <p class="panel-ayuda">${c.total} productos en ${c.secciones} secciones, sacados de la carta impresa.${c.sinPrecio ? ` ${c.sinPrecio} no tienen precio impreso: quedan como agotados hasta que lo pongas.` : ''}</p>
+    ${c.cambian.length ? `<p class="aviso-suave">Cambia de precio: ${c.cambian.map((x) => `${esc(x.nombre)}, de ${clp(x.antes)} a ${clp(x.ahora)}`).join('; ')}.</p>` : ''}
+    <button class="btn btn-principal" data-accion="cargar-carta">Cargar la carta</button></section>`;
+}
+// los platos sin precio se completan todos juntos
+function preciosPendientes() {
+  const faltan = S.datos.platos.filter((p) => !p.precio);
+  if (!faltan.length) return '';
+  return `<section class="panel placa"><h3>Faltan ${plural(faltan.length, 'precio', 'precios')}</h3>
+    <p class="panel-ayuda">Mientras no tengan precio, los mozos no pueden pedirlos. Puedes guardar los que sepas ahora.</p>
+    <form id="form-precios" autocomplete="off"><ul class="reparto-lista">${faltan.map((p) => `<li><label for="precio-${p.id}">${esc(p.nombre)}</label>
+      <input id="precio-${p.id}" class="entrada" data-conservar name="${p.id}" type="number" inputmode="numeric" min="0" step="10" placeholder="Precio"></li>`).join('')}</ul>
+      <button class="btn btn-principal" type="submit">Guardar precios</button></form></section>`;
+}
 function vistaCarta() {
   const { categorias, platos } = S.datos;
   return `<div class="dueno">
@@ -1126,9 +1145,11 @@ function vistaCarta() {
       <div>${titulo('Carta')}<div class="subtitulo">Los cambios llegan al instante a todas las tablets.</div></div>
       <button class="btn btn-principal" data-accion="nuevo-plato">+ Nuevo plato</button>
     </div>
+    ${cargarCarta()}${preciosPendientes()}
+    <nav class="secciones" data-scroll="ir-seccion" aria-label="Ir a una sección">${categorias.map((c) => `<button class="seccion" data-accion="ir-seccion" data-id="${c.id}">${esc(c.nombre)}</button>`).join('')}</nav>
     ${categorias.map((c) => {
       const lista = platos.filter((p) => p.categoria_id === c.id);
-      return `<section class="panel placa seccion-carta">
+      return `<section class="panel placa seccion-carta" id="seccion-${c.id}">
         <header>
           <h3>${esc(c.nombre)}</h3>
           ${c.es_ninos ? '<span class="etq etq-ninos">Niños</span>' : ''}
@@ -1146,7 +1167,7 @@ function vistaCarta() {
               ${p.descripcion ? `<div class="fila-desc">${esc(p.descripcion)}</div>` : ''}
               ${p.alergenos.length ? `<div class="fila-etqs">${p.alergenos.map((a) => `<span class="etq">${esc(ALERGENOS[a] || a)}</span>`).join('')}</div>` : ''}
             </div>
-            <div class="fila-precio">${clp(p.precio)}</div>
+            <div class="fila-precio">${p.precio ? clp(p.precio) : 'Falta precio'}</div>
             <div class="fila-acc">
               <button class="interruptor" aria-pressed="${p.disponible}" data-accion="disponible" data-id="${p.id}"><i></i>${p.disponible ? 'Disponible' : 'Agotado'}</button>
               <button class="btn btn-sec" data-accion="editar-plato" data-id="${p.id}">Editar</button>
@@ -2386,6 +2407,14 @@ document.addEventListener('click', async (e) => {
       break;
 
     // dueño: carta
+    case 'ir-seccion': document.getElementById(`seccion-${id}`)?.scrollIntoView({ block: 'start', behavior: reducido() ? 'auto' : 'smooth' }); break;
+    case 'cargar-carta': {
+      const c = S.cartaLista;
+      if (!(await confirmar('¿Cargar la carta?', `Se agregan ${c.total} productos en ${c.secciones} secciones. Los platos que ya creaste no se borran.`, 'Sí, cargar'))) break;
+      el.disabled = true;
+      if (await hacer(() => api('POST', '/api/carta/cargar'), 'Carta cargada')) { S.cartaLista = { cargada: true }; render(); } else el.disabled = false;
+      break;
+    }
     case 'nuevo-plato': formPlato(null, Number(el.dataset.cat) || null); break;
     case 'editar-plato': formPlato(platoPorId(id)); break;
     case 'disponible': {
@@ -2522,6 +2551,11 @@ document.addEventListener('submit', async (e) => {
     const id = f.dataset.id;
     r = await hacer(() => (id ? api('PUT', `/api/platos/${id}`, cuerpo) : api('POST', '/api/platos', cuerpo)), id ? 'Plato actualizado' : `“${cuerpo.nombre}” agregado a la carta`);
     if (r) cerrarModal();
+  }
+  if (f.id === 'form-precios') {
+    const precios = [...fd].filter(([, v]) => Number(v) > 0).map(([id, v]) => ({ id: Number(id), precio: Math.round(Number(v)) }));
+    if (!precios.length) toast('Escribe al menos un precio', 'error');
+    else r = await hacer(() => api('PUT', '/api/platos/precios', { precios }), `${plural(precios.length, 'precio guardado', 'precios guardados')}`);
   }
   if (f.id === 'form-cat') {
     r = await hacer(() => api('POST', '/api/categorias', { nombre: fd.get('nombre'), es_ninos: fd.get('es_ninos') === 'on' }), 'Sección agregada');
