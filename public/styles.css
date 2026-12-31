@@ -1258,3 +1258,15 @@ a.btn { text-decoration: none; }
 .cuenta-platos .btn { flex: none; min-height: 44px; padding: 0 14px; font-size: 15px; }
 .motivos { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 14px; }
 .quitar-monto { margin: 0 0 16px; font-size: 18px; }
+.ya-botones { display: flex; gap: 8px; flex: none; }
+.btn-silencio.en-silencio { border-color: var(--rojo); color: var(--rojo-osc); background: var(--rojo-claro); }
+.pedir-avisos.mudo { border-color: var(--rojo); }
+@media (max-width: 760px) {
+  .ya-lista li { flex-wrap: wrap; gap: 8px; padding: 12px 0; }
+  .ya-lista li > span { flex: 1 1 100%; }
+  .ya-botones { width: 100%; }
+  .ya-botones .btn { flex: 1; }
+  .usuario .btn-pantalla:not(.btn-instalar):not(.btn-silencio) { display: none; } /* pantalla completa: en celular la da la app instalada */
+  .usuario { gap: 7px; }
+}
+@media (max-width: 440px) { .cabecera-logo { height: 32px; } .seccion-unica { font-size: 20px; gap: 6px; } }

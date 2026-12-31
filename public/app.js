@@ -48,6 +48,8 @@ const ICONOS = {
   pantalla: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   pantallaSalir: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
   entregar: '<path d="M4 18h16M5 15a7 7 0 0 1 14 0zM12 8V6"/>',
+  campana: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/>',
+  campanaNo: '<path d="M6 16V11a6 6 0 0 1 9.5-4.9M18 11v5l1.5 2H9M10 20.5h4M4 4l16 16"/>',
   instalar: '<path d="M12 3v11M7.5 10l4.5 4.5L16.5 10M4 16v4h16v-4"/>',
   seguridad: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
 };
@@ -262,7 +264,8 @@ async function sondear() {
 }
 function alCambio(d) {
     if (d.tipo === 'nuevo_pedido' && S.vista === 'cocina') { sonar('cocina'); notificar(`Nuevo boleto · Mesa ${d.mesa}`, 'Llegó un pedido a cocina', `nuevo-${d.id}`); toast(`Nuevo boleto · Mesa ${d.mesa}`, 'info'); }
-    if (d.tipo === 'demora') avisoDemora(d);
+    if (d.tipo === 'cuenta_corregida' && d.enCocina && S.vista === 'cocina') { sonar('demora'); toast(`Mesa ${d.mesa}: quitaron 1 ${d.plato}`, 'error', 9000); }
+  if (d.tipo === 'demora') avisoDemora(d);
     if (d.tipo === 'pedido_listo' && S.vista === 'mozo' && meToca(d)) {
       const mio = d.mozo_id === yo()?.id;
       sonar('mozo');
@@ -290,7 +293,14 @@ let audio;
 function prepararAudio() {
   try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch { /* sin audio */ }
 }
+// silencio: sin sonido, vibración ni notificaciones; los avisos en pantalla siguen. Se quita solo al volver a entrar
+const enSilencio = () => guardado.get('silencio', false);
+function botonSilencio() {
+  const s = enSilencio();
+  return `<button class="btn-pantalla btn-silencio ${s ? 'en-silencio' : ''}" data-accion="silencio" aria-pressed="${s}" title="${s ? 'Activar el sonido' : 'Silenciar'}" aria-label="${s ? 'Avisos silenciados. Activar el sonido' : 'Silenciar los avisos'}">${icono(s ? 'campanaNo' : 'campana')}</button>`;
+}
 function sonar(tipo) {
+  if (enSilencio()) return;
   try {
     prepararAudio();
     if (!audio) return;
@@ -319,7 +329,7 @@ const meToca = (p) => esDueno() || p.mesa_mozo_id === yo()?.id || p.mozo_id === 
 const puedeNotificar = () => 'Notification' in window && window.isSecureContext;
 // notificación del sistema: se ve aunque la app esté detrás de otra (mientras siga abierta)
 async function notificar(titulo, texto, etiqueta) {
-  if (!puedeNotificar() || Notification.permission !== 'granted' || !document.hidden) return;
+  if (enSilencio() || !puedeNotificar() || Notification.permission !== 'granted' || !document.hidden) return;
   const opciones = { body: texto, tag: etiqueta, renotify: true, icon: '/img/icono-192.png', vibrate: [200, 100, 200] };
   try {
     const sw = await navigator.serviceWorker?.getRegistration();
@@ -349,9 +359,10 @@ function franjaDemoras() {
     <span>${tarde.slice(0, 5).map((x) => `Mesa ${x.mesa} (${tiempoTexto(x.desde)})`).join(' · ')}${tarde.length > 5 ? ` · y ${tarde.length - 5} más` : ''}</span></div>`;
 }
 function bloqueAvisos() {
+  const mudo = enSilencio() ? '<div class="pedir-avisos mudo"><span><b>Avisos silenciados.</b> Los pedidos llegan sin sonido.</span><button class="btn btn-sec" data-accion="silencio">Activar sonido</button></div>' : '';
   const pedir = puedeNotificar() && Notification.permission === 'default'
     ? '<div class="pedir-avisos"><span>Recibe los avisos aunque estés en otra app.</span><button class="btn btn-sec" data-accion="activar-avisos">Activar avisos</button></div>' : '';
-  return `<div id="demoras">${franjaDemoras()}</div>${pedir}`;
+  return `${mudo}<div id="demoras">${franjaDemoras()}</div>${mudo ? '' : pedir}`;
 }
 
 /* ---------- avisos y modal ---------- */
@@ -531,6 +542,7 @@ async function enviarEntrada(f) {
     const r = await api('POST', url, cuerpo);
     S.sesion = r;
     guardado.set('sesion', r);
+    guardado.quitar('silencio');
     montarApp();
   } catch (e) {
     boton.disabled = false;
@@ -572,6 +584,7 @@ function montarApp() {
       <div class="usuario">
         <span class="conexion" id="conexion" role="status" title="Conectando"></span>
         <div class="usuario-datos"><b>${esc(u.nombre)}</b><small>${esc(CARGOS[u.cargo])} · hasta las ${hora(S.sesion.expira_en)}</small></div>
+        ${botonSilencio()}
         <button class="btn-pantalla btn-instalar" data-accion="instalar-app" title="Instalar la app" aria-label="Instalar la app" ${ofreceInstalar() ? '' : 'hidden'}>${icono('instalar')}</button>
         ${document.fullscreenEnabled && !enApp() ? `<button class="btn-pantalla" data-accion="pantalla-completa" title="Pantalla completa" aria-label="Pantalla completa">${icono(document.fullscreenElement ? 'pantallaSalir' : 'pantalla')}</button>` : ''}
         <button class="btn-salir" data-accion="salir" title="Cerrar sesión">${icono('salir')}<span>Salir</span></button>
@@ -1501,6 +1514,9 @@ function resumenCuentaMesa(mesa) {
   const grupos = new Map();
   for (const p of cuenta.pedidos) for (const it of p.items) {
     const g = grupos.get(it.plato_id) || { id: it.plato_id, nombre: it.nombre, cantidad: 0, estados: new Map(), exc: false };
+    // el que se quitaría primero: el que cocina tenga menos avanzado
+    const orden = ['pendiente', 'preparando', 'listo', 'servido'].indexOf(p.estado);
+    if (g.orden == null || orden < g.orden) { g.orden = orden; g.precio = it.precio; }
     g.cantidad += it.cantidad;
     g.exc ||= it.excepciones.length > 0 || !!it.nota;
     g.estados.set(p.estado, (g.estados.get(p.estado) || 0) + it.cantidad);
@@ -1516,11 +1532,12 @@ function resumenCuentaMesa(mesa) {
     ${listos.map((p) => `<div class="ya-listo"><span>${queTrae(p)}</span><button class="btn btn-verde" data-accion="servido" data-id="${p.id}">${icono('entregar')}Entregar</button></div>`).join('')}
     <ul class="ya-lista">${[...grupos.values()].map((g) => `<li>
       <span><b>${g.cantidad}×</b> ${esc(g.nombre)}<small>${estados(g)}</small></span>
-      ${platoPorId(g.id)?.disponible ? `<button class="btn btn-sec" data-accion="otro-plato" data-id="${g.id}" ${g.exc ? 'data-revisar="1"' : ''} aria-label="Otro ${esc(g.nombre)}">+ Otro</button>` : ''}
+      <div class="ya-botones">${mesa.confirmada_en ? '' : `<button class="btn btn-peligro" data-accion="quitar-plato" data-id="${cuenta.id}" data-plato="${g.id}" data-precio="${g.precio}" aria-label="Quitar un ${esc(g.nombre)}">Quitar</button>`}
+      ${platoPorId(g.id)?.disponible ? `<button class="btn btn-sec" data-accion="otro-plato" data-id="${g.id}" ${g.exc ? 'data-revisar="1"' : ''} aria-label="Otro ${esc(g.nombre)}">+ Otro</button>` : ''}</div>
     </li>`).join('')}</ul>
     ${mesa.confirmada_en ? `<div class="ya-caja"><span>La cuenta está en caja. Si piden algo más, vuelve a ti para confirmarla.</span><button class="btn btn-sec" data-accion="reabrir-cuenta" data-id="${cuenta.id}">Corregir</button></div>`
       : `<button class="btn ${cuenta.pendientes ? 'btn-sec' : 'btn-principal'} btn-ancho" data-accion="ver-cuenta" data-id="${cuenta.id}">Pedir la cuenta</button>`}
-    ${cancelables.length ? `<details class="caja-mas"><summary>Cancelar algo que cocina aún no empieza</summary>
+    ${cancelables.length ? `<details class="caja-mas"><summary>Cancelar un pedido completo</summary>
       ${cancelables.map((p) => `<div class="ya-listo"><span>${queTrae(p)}</span><button class="btn btn-peligro" data-accion="cancelar-pedido" data-id="${p.id}">Cancelar</button></div>`).join('')}</details>` : ''}
   </section>`;
 }
@@ -1880,17 +1897,22 @@ const cerrarPagoOkSolo = (id) => setTimeout(() => { if (S.pagoOk?.id === id) { S
 // en celular el cobro puede quedar fuera de la pantalla
 const verPago = () => $('.caja .pago')?.scrollIntoView({ block: 'center', behavior: reducido() ? 'auto' : 'smooth' });
 // cambió un cobro con tarjeta: el servidor avisa en cuanto Mercado Pago responde
-const MOTIVOS_QUITAR = { no_servido: 'No se sirvió', error: 'Se anotó por error', cortesia: 'Cortesía de la casa' };
+const MOTIVOS_QUITAR = { no_servido: 'No se sirvió', cliente: 'El cliente ya no lo quiso', error: 'Se anotó por error', cortesia: 'Cortesía de la casa' };
 // quitar un plato pide el motivo, que es a la vez la confirmación
 function pedirQuitar(cuentaId, platoId, precio) {
   const c = S.cuentas.find((x) => x.id === cuentaId);
   const it = c?.pedidos.flatMap((p) => p.items).find((i) => i.plato_id === platoId && i.precio === precio);
   if (!it) return;
+  const deCaja = S.vista === 'caja';
+  // si cocina todavía no lo empieza basta confirmar; si ya lo empezó, hay que decir por qué
+  const sinEmpezar = c.pedidos.some((p) => p.estado === 'pendiente' && p.items.some((i) => i.plato_id === platoId && i.precio === precio));
+  const boton = (texto, motivo, clase = 'btn-sec') => `<button class="btn ${clase}" data-accion="confirmar-quitar" data-id="${c.id}" data-plato="${platoId}" data-precio="${precio}" data-total="${c.total}" ${motivo ? `data-motivo="${motivo}"` : ''}>${texto}</button>`;
   abrirModal(`<div class="modal-cab"><h2>Quitar 1 ${esc(it.nombre)}</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
-    <div class="modal-cuerpo"><p class="quitar-monto">${c.total - precio > 0 ? `La cuenta de la mesa ${c.mesa} baja de ${clp(c.total)} a <b>${clp(c.total - precio)}</b>.` : `Es lo único de la mesa ${c.mesa}: la cuenta se cierra sin cobrar y la mesa queda libre.`}</p>
-      <div class="grupo-titulo">¿Por qué se quita?</div>
-      <div class="motivos">${Object.entries(MOTIVOS_QUITAR).map(([k, t]) => `<button class="btn btn-sec" data-accion="confirmar-quitar" data-id="${c.id}" data-plato="${platoId}" data-precio="${precio}" data-total="${c.total}" data-motivo="${k}">${t}</button>`).join('')}</div>
-      <p class="subtitulo">Queda registrado con tu nombre y el dueño puede verlo.</p></div>
+    <div class="modal-cuerpo"><p class="quitar-monto">${c.total - precio > 0 ? `La cuenta de la mesa ${c.mesa} baja de ${clp(c.total)} a <b>${clp(c.total - precio)}</b>.` : `Es lo único de la mesa ${c.mesa}: queda libre, sin nada que cobrar.`}</p>
+      ${sinEmpezar ? `<div class="motivos">${boton('Sí, quitar', '', 'btn-peligro')}</div><p class="subtitulo">Cocina todavía no lo empieza y verá el cambio al instante.</p>`
+        : `<div class="grupo-titulo">¿Por qué se quita?</div>
+      <div class="motivos">${Object.entries(MOTIVOS_QUITAR).filter(([k]) => deCaja || k !== 'cortesia').map(([k, t]) => boton(t, k)).join('')}</div>
+      <p class="subtitulo">Queda registrado con tu nombre y el dueño puede verlo.</p>`}</div>
     <div class="modal-pie"><button class="btn btn-sec" data-accion="cerrar-modal">No quitar nada</button></div>`);
 }
 const listaQuitados = (lista, conMesa) => `<ul class="mov-lista">${lista.map((q) => `<li><span>${conMesa ? `Mesa ${q.mesa} · ` : ''}${esc(q.nombre)}<small>${MOTIVOS_QUITAR[q.motivo] || ''} · ${esc(q.quien || '')} · ${hora(q.creado_en)}</small></span><b>−${clp(q.precio)}</b></li>`).join('')}</ul>`;
@@ -2095,7 +2117,7 @@ function vistaCobros() {
       ${lista.length ? `<ul class="lista-cobros">${lista.map(filaCobro).join('')}</ul><p class="subtitulo">Cada monto es lo que pagó el cliente, con la propina incluida.</p>`
         : `<p class="subtitulo sin-cobros">${r.cuentas ? 'No hay cobros con ese medio de pago.' : 'No se cobró ninguna mesa este día.'}</p>`}
     </section>
-    ${r.quitados.length ? `<section class="panel placa"><h3>Platos quitados en caja</h3><p class="panel-ayuda">${plural(r.quitados.length, 'plato', 'platos')} por ${clp(r.quitados.reduce((t, q) => t + q.precio, 0))}, que no se cobraron.</p>${listaQuitados(r.quitados, true)}</section>` : ''}`}
+    ${r.quitados.length ? `<section class="panel placa"><h3>Platos quitados</h3><p class="panel-ayuda">${plural(r.quitados.length, 'plato', 'platos')} por ${clp(r.quitados.reduce((t, q) => t + q.precio, 0))}, que no se cobraron.</p>${listaQuitados(r.quitados, true)}</section>` : ''}`}
   </div>`;
 }
 function irDiaCobros(iso) {
@@ -2127,7 +2149,7 @@ async function verCobro(id) {
       <dl class="datos-cobro"><div><dt>Cuenta</dt><dd>${clp(c.total)}</dd></div><div><dt>Propina</dt><dd>${clp(c.propina)}</dd></div></dl>
       <dl class="datos-cobro">${datos.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
       ${notas.length ? `<div class="t-nota">${notas.join('<br>')}</div>` : ''}
-      ${c.quitados.length ? `<div class="grupo-titulo">Quitado en caja</div>${listaQuitados(c.quitados)}` : ''}
+      ${c.quitados.length ? `<div class="grupo-titulo">Quitado de la cuenta</div>${listaQuitados(c.quitados)}` : ''}
     </div>
     <div class="modal-pie"><button class="btn btn-principal" data-accion="cerrar-modal">Cerrar</button></div>`);
 }
@@ -2540,10 +2562,20 @@ document.addEventListener('click', async (e) => {
       break;
 
     // dueño: carta
+    case 'silencio': {
+      const s = !enSilencio();
+      guardado.set('silencio', s);
+      const b = $('.btn-silencio');
+      if (b) b.outerHTML = botonSilencio();
+      toast(s ? 'Avisos silenciados en este equipo' : 'Sonido activado', s ? 'info' : 'ok');
+      if (!s) sonar('mozo');
+      render();
+      break;
+    }
     case 'quitar-plato': pedirQuitar(id, Number(el.dataset.plato), Number(el.dataset.precio)); break;
     case 'confirmar-quitar': {
       $$('.motivos .btn').forEach((b) => { b.disabled = true; });
-      const r = await hacer(() => api('POST', `/api/cuentas/${id}/quitar`, { plato_id: Number(el.dataset.plato), precio: Number(el.dataset.precio), total: Number(el.dataset.total), motivo: el.dataset.motivo }), 'Plato quitado de la cuenta');
+      const r = await hacer(() => api('POST', `/api/cuentas/${id}/quitar`, { plato_id: Number(el.dataset.plato), precio: Number(el.dataset.precio), total: Number(el.dataset.total), motivo: el.dataset.motivo ?? null }), 'Plato quitado de la cuenta');
       if (r) S.cajaMas = true;
       cerrarModal();
       render();

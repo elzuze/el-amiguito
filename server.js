@@ -799,22 +799,27 @@ ruta('POST', '/api/cuentas/(\\d+)/reabrir', ['mozo', 'caja'], (b, [id]) => {
   avisar('cuenta_reabierta', { id: cuenta.id });
   return { ok: true };
 });
-// caja quita un plato de la cuenta antes de cobrar (de a uno, y siempre con motivo)
-const MOTIVOS_QUITAR = ['no_servido', 'error', 'cortesia'];
-ruta('POST', '/api/cuentas/(\\d+)/quitar', ['caja'], (b, [id], u) => {
+// quitar un plato de la cuenta, de a uno. El mozo, mientras la mesa sigue con él; caja, cuando ya la recibió.
+// Si cocina aún no lo empieza es solo una corrección; si ya lo empezó, pide motivo y queda registrado para el dueño.
+const MOTIVOS_QUITAR = ['no_servido', 'cliente', 'error', 'cortesia'];
+ruta('POST', '/api/cuentas/(\\d+)/quitar', ['mozo', 'caja'], (b, [id], u) => {
   const { cuenta, total } = cuentaAbierta(id, b);
-  if (!cuenta.confirmada_en) throw new ErrorApi(409, 'El mozo aún no manda esta cuenta a caja');
-  if (!MOTIVOS_QUITAR.includes(b.motivo)) throw new ErrorApi(400, 'Elige por qué se quita');
-  const item = db.prepare(`SELECT i.* FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id
-                           WHERE p.cuenta_id = ? AND p.estado <> 'cancelado' AND i.plato_id = ? AND i.precio = ? ORDER BY i.id DESC LIMIT 1`)
+  if (u.cargo === 'caja' && !cuenta.confirmada_en) throw new ErrorApi(409, 'El mozo aún no manda esta cuenta a caja');
+  if (u.cargo === 'mozo' && cuenta.confirmada_en) throw new ErrorApi(409, 'La cuenta ya está en caja. Toca Corregir para que vuelva a ti.');
+  const item = db.prepare(`SELECT i.*, p.estado FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id
+                           WHERE p.cuenta_id = ? AND p.estado <> 'cancelado' AND i.plato_id = ? AND i.precio = ?
+                           ORDER BY CASE p.estado WHEN 'pendiente' THEN 0 WHEN 'preparando' THEN 1 WHEN 'listo' THEN 2 ELSE 3 END, i.id DESC LIMIT 1`)
     .get(cuenta.id, entero(b.plato_id), entero(b.precio));
   if (!item) throw new ErrorApi(404, 'Ese plato ya no está en la cuenta');
+  const empezado = item.estado !== 'pendiente';
+  if (empezado && b.motivo == null) throw new ErrorApi(409, 'Cocina ya empezó ese plato. Toca Quitar otra vez y elige el motivo.');
+  if (empezado && (!MOTIVOS_QUITAR.includes(b.motivo) || (u.cargo === 'mozo' && b.motivo === 'cortesia'))) throw new ErrorApi(400, 'Elige por qué se quita');
   const nuevo = total - item.precio;
   // si la propina era el 10% se recalcula; si era otro monto se respeta, sin pasar del nuevo total
   const diez = (n) => Math.round(n / 100) * 10;
   const propina = cuenta.propina === diez(total) ? diez(nuevo) : Math.min(cuenta.propina, nuevo);
   transaccion(() => {
-    db.prepare('INSERT INTO platos_quitados (cuenta_id, nombre, precio, motivo, quien_id, quien, creado_en) VALUES (?,?,?,?,?,?,?)')
+    if (empezado) db.prepare('INSERT INTO platos_quitados (cuenta_id, nombre, precio, motivo, quien_id, quien, creado_en) VALUES (?,?,?,?,?,?,?)')
       .run(cuenta.id, item.nombre, item.precio, b.motivo, u.id, cifrar(u.nombre), Date.now());
     if (item.cantidad > 1) db.prepare('UPDATE pedido_items SET cantidad = cantidad - 1 WHERE id = ?').run(item.id);
     else db.prepare('DELETE FROM pedido_items WHERE id = ?').run(item.id);
@@ -822,7 +827,7 @@ ruta('POST', '/api/cuentas/(\\d+)/quitar', ['caja'], (b, [id], u) => {
     if (!db.prepare('SELECT 1 FROM pedido_items WHERE pedido_id = ?').get(item.pedido_id)) db.prepare(`UPDATE pedidos SET estado = 'cancelado' WHERE id = ?`).run(item.pedido_id);
     db.prepare('UPDATE cuentas SET propina = ? WHERE id = ?').run(propina, cuenta.id);
   });
-  avisar('cuenta_corregida', { id: cuenta.id });
+  avisar('cuenta_corregida', { id: cuenta.id, mesa: cuenta.mesa, plato: item.nombre, enCocina: ['pendiente', 'preparando'].includes(item.estado) });
   return { total: nuevo, propina };
 });
 const quitados = (donde, ...valores) => db.prepare(`SELECT q.nombre, q.precio, q.motivo, q.quien, q.creado_en, m.numero AS mesa FROM platos_quitados q
