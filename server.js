@@ -623,9 +623,10 @@ ruta('GET', '/api/cobros/(\\d{4})-(\\d{2})-(\\d{2})', DUENO, (b, [a, m, d]) => {
   const desde = new Date(Number(a), Number(m) - 1, Number(d));
   if (desde.getMonth() !== Number(m) - 1 || desde.getDate() !== Number(d)) throw new ErrorApi(400, 'Fecha inválida');
   const nombres = new Map(db.prepare('SELECT id, nombre FROM trabajadores').all().map((t) => [t.id, t.nombre]));
-  const cobros = pagadasEntre(desde.getTime(), new Date(Number(a), Number(m) - 1, Number(d) + 1).getTime());
+  const hasta = new Date(Number(a), Number(m) - 1, Number(d) + 1).getTime();
+  const cobros = pagadasEntre(desde.getTime(), hasta);
   return {
-    dia: `${a}-${m}-${d}`, ...resumenPagadas(cobros),
+    dia: `${a}-${m}-${d}`, ...resumenPagadas(cobros), quitados: quitados('q.creado_en >= ? AND q.creado_en < ?', desde.getTime(), hasta),
     cobros: cobros.map((c) => ({ id: c.id, mesa: c.mesa, pagada_en: c.pagada_en, total: c.total, propina: c.propina, metodo_pago: c.metodo_pago,
       tipo: c.tipo, ultimos: c.ultimos, mozo: descifrar(nombres.get(mozoDeCuenta(c))) || null })),
   };
@@ -637,7 +638,7 @@ ruta('GET', '/api/cobros/detalle/(\\d+)', DUENO, (b, [id]) => {
   const t = db.prepare(`SELECT tipo, marca, ultimos, cuotas, manual, orden_id FROM pagos_tarjeta WHERE cuenta_id = ? AND estado = 'aprobado'`).get(c.id);
   return {
     id: c.id, mesa: c.mesa, abierta_en: c.abierta_en, pagada_en: c.pagada_en, total: c.total, propina: c.propina, metodo_pago: c.metodo_pago, recibido: c.recibido,
-    mozo: mozo ? descifrar(mozo.nombre) : null, cajero: descifrar(c.cajero) || null, tarjeta: t || null,
+    mozo: mozo ? descifrar(mozo.nombre) : null, cajero: descifrar(c.cajero) || null, tarjeta: t || null, quitados: quitados('q.cuenta_id = ?', c.id),
     pedidos: detalleCuenta(c).pedidos.map((p) => ({ creado_en: p.creado_en, nota: p.nota,
       items: p.items.map((i) => ({ nombre: i.nombre, precio: i.precio, cantidad: i.cantidad, excepciones: i.excepciones, nota: i.nota })) })),
   };
@@ -798,6 +799,34 @@ ruta('POST', '/api/cuentas/(\\d+)/reabrir', ['mozo', 'caja'], (b, [id]) => {
   avisar('cuenta_reabierta', { id: cuenta.id });
   return { ok: true };
 });
+// caja quita un plato de la cuenta antes de cobrar (de a uno, y siempre con motivo)
+const MOTIVOS_QUITAR = ['no_servido', 'error', 'cortesia'];
+ruta('POST', '/api/cuentas/(\\d+)/quitar', ['caja'], (b, [id], u) => {
+  const { cuenta, total } = cuentaAbierta(id, b);
+  if (!cuenta.confirmada_en) throw new ErrorApi(409, 'El mozo aún no manda esta cuenta a caja');
+  if (!MOTIVOS_QUITAR.includes(b.motivo)) throw new ErrorApi(400, 'Elige por qué se quita');
+  const item = db.prepare(`SELECT i.* FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id
+                           WHERE p.cuenta_id = ? AND p.estado <> 'cancelado' AND i.plato_id = ? AND i.precio = ? ORDER BY i.id DESC LIMIT 1`)
+    .get(cuenta.id, entero(b.plato_id), entero(b.precio));
+  if (!item) throw new ErrorApi(404, 'Ese plato ya no está en la cuenta');
+  const nuevo = total - item.precio;
+  // si la propina era el 10% se recalcula; si era otro monto se respeta, sin pasar del nuevo total
+  const diez = (n) => Math.round(n / 100) * 10;
+  const propina = cuenta.propina === diez(total) ? diez(nuevo) : Math.min(cuenta.propina, nuevo);
+  transaccion(() => {
+    db.prepare('INSERT INTO platos_quitados (cuenta_id, nombre, precio, motivo, quien_id, quien, creado_en) VALUES (?,?,?,?,?,?,?)')
+      .run(cuenta.id, item.nombre, item.precio, b.motivo, u.id, cifrar(u.nombre), Date.now());
+    if (item.cantidad > 1) db.prepare('UPDATE pedido_items SET cantidad = cantidad - 1 WHERE id = ?').run(item.id);
+    else db.prepare('DELETE FROM pedido_items WHERE id = ?').run(item.id);
+    // un boleto sin platos se cancela; si no queda ninguno, la mesa se libera
+    if (!db.prepare('SELECT 1 FROM pedido_items WHERE pedido_id = ?').get(item.pedido_id)) db.prepare(`UPDATE pedidos SET estado = 'cancelado' WHERE id = ?`).run(item.pedido_id);
+    db.prepare('UPDATE cuentas SET propina = ? WHERE id = ?').run(propina, cuenta.id);
+  });
+  avisar('cuenta_corregida', { id: cuenta.id });
+  return { total: nuevo, propina };
+});
+const quitados = (donde, ...valores) => db.prepare(`SELECT q.nombre, q.precio, q.motivo, q.quien, q.creado_en, m.numero AS mesa FROM platos_quitados q
+  JOIN cuentas c ON c.id = q.cuenta_id JOIN mesas m ON m.id = c.mesa_id WHERE ${donde} ORDER BY q.id DESC`).all(...valores).map((q) => ({ ...q, quien: descifrar(q.quien) }));
 ruta('PUT', '/api/cuentas/(\\d+)/mozo', ['caja'], (b, [id]) => {
   const { cuenta } = cuentaAbierta(id, {});
   const mozo = entero(b.mozo_id);

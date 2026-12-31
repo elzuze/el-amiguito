@@ -211,6 +211,18 @@ CREATE TABLE IF NOT EXISTS propinas_sueltas (
   cajero     TEXT,                           -- cifrado
   creado_en  INTEGER NOT NULL
 );
+-- Platos que caja quitó de una cuenta: queda quién, cuándo y por qué
+CREATE TABLE IF NOT EXISTS platos_quitados (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  cuenta_id  INTEGER NOT NULL REFERENCES cuentas(id),
+  nombre     TEXT NOT NULL,
+  precio     INTEGER NOT NULL,
+  motivo     TEXT NOT NULL,
+  quien_id   INTEGER REFERENCES trabajadores(id),
+  quien      TEXT,                           -- cifrado
+  creado_en  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quitados ON platos_quitados(creado_en);
 CREATE TABLE IF NOT EXISTS repartos (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   total      INTEGER NOT NULL CHECK (total > 0),

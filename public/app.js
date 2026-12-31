@@ -1456,15 +1456,15 @@ function lineaBorrador(it, i, nueva) {
 }
 
 // lo que pidió la mesa, sumando los platos repetidos
-function platosDeCuenta(c) {
+function platosDeCuenta(c, quitar = false) {
   const grupos = new Map();
   for (const p of c.pedidos) for (const it of p.items) {
     const k = `${it.nombre}|${it.precio}`;
-    const g = grupos.get(k) || { nombre: it.nombre, precio: it.precio, cantidad: 0 };
+    const g = grupos.get(k) || { plato_id: it.plato_id, nombre: it.nombre, precio: it.precio, cantidad: 0 };
     g.cantidad += it.cantidad;
     grupos.set(k, g);
   }
-  return `<ul class="cuenta-platos">${[...grupos.values()].map((g) => `<li><span><b>${g.cantidad}×</b> ${esc(g.nombre)}</span><b>${clp(g.precio * g.cantidad)}</b></li>`).join('')}</ul>`;
+  return `<ul class="cuenta-platos">${[...grupos.values()].map((g) => `<li><span><b>${g.cantidad}×</b> ${esc(g.nombre)}</span><b>${clp(g.precio * g.cantidad)}</b>${quitar ? `<button class="btn btn-peligro" data-accion="quitar-plato" data-id="${c.id}" data-plato="${g.plato_id}" data-precio="${g.precio}" aria-label="Quitar un ${esc(g.nombre)}">Quitar</button>` : ''}</li>`).join('')}</ul>`;
 }
 const diezPorCiento = (total) => Math.round(total / 100) * 10; // redondeado a $10, porque no hay monedas menores
 const propinaCuenta = () => Math.max(0, Math.round(Number(S.modalCuenta?.propina) || 0));
@@ -1838,7 +1838,7 @@ function vistaCaja() {
   const comiendo = S.cuentas.length - cuentas.length;
   if (!cuentas.some((c) => c.id === S.cajaSel)) S.cajaSel = cuentas[0]?.id ?? null;
   const sel = cuentas.find((c) => c.id === S.cajaSel);
-  const clave = sel ? `${sel.id}:${sel.confirmada_en}` : '';
+  const clave = sel ? `${sel.id}:${sel.confirmada_en}:${sel.propina}` : '';
   if (S.propinaDe !== clave) { S.propinaDe = clave; S.propina = sel?.propina ? String(sel.propina) : ''; S.recibido = ''; S.posAparte = false; }
   return `
   <div class="barra-vista"><div>${titulo('Caja')}<div class="subtitulo">${comiendo ? `${plural(comiendo, 'mesa sigue', 'mesas siguen')} atendiéndose. Aparecen aquí cuando el mozo manda la cuenta` : 'Aquí aparecen las mesas que ya pidieron la cuenta'}</div></div></div>
@@ -1880,6 +1880,20 @@ const cerrarPagoOkSolo = (id) => setTimeout(() => { if (S.pagoOk?.id === id) { S
 // en celular el cobro puede quedar fuera de la pantalla
 const verPago = () => $('.caja .pago')?.scrollIntoView({ block: 'center', behavior: reducido() ? 'auto' : 'smooth' });
 // cambió un cobro con tarjeta: el servidor avisa en cuanto Mercado Pago responde
+const MOTIVOS_QUITAR = { no_servido: 'No se sirvió', error: 'Se anotó por error', cortesia: 'Cortesía de la casa' };
+// quitar un plato pide el motivo, que es a la vez la confirmación
+function pedirQuitar(cuentaId, platoId, precio) {
+  const c = S.cuentas.find((x) => x.id === cuentaId);
+  const it = c?.pedidos.flatMap((p) => p.items).find((i) => i.plato_id === platoId && i.precio === precio);
+  if (!it) return;
+  abrirModal(`<div class="modal-cab"><h2>Quitar 1 ${esc(it.nombre)}</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
+    <div class="modal-cuerpo"><p class="quitar-monto">${c.total - precio > 0 ? `La cuenta de la mesa ${c.mesa} baja de ${clp(c.total)} a <b>${clp(c.total - precio)}</b>.` : `Es lo único de la mesa ${c.mesa}: la cuenta se cierra sin cobrar y la mesa queda libre.`}</p>
+      <div class="grupo-titulo">¿Por qué se quita?</div>
+      <div class="motivos">${Object.entries(MOTIVOS_QUITAR).map(([k, t]) => `<button class="btn btn-sec" data-accion="confirmar-quitar" data-id="${c.id}" data-plato="${platoId}" data-precio="${precio}" data-total="${c.total}" data-motivo="${k}">${t}</button>`).join('')}</div>
+      <p class="subtitulo">Queda registrado con tu nombre y el dueño puede verlo.</p></div>
+    <div class="modal-pie"><button class="btn btn-sec" data-accion="cerrar-modal">No quitar nada</button></div>`);
+}
+const listaQuitados = (lista, conMesa) => `<ul class="mov-lista">${lista.map((q) => `<li><span>${conMesa ? `Mesa ${q.mesa} · ` : ''}${esc(q.nombre)}<small>${MOTIVOS_QUITAR[q.motivo] || ''} · ${esc(q.quien || '')} · ${hora(q.creado_en)}</small></span><b>−${clp(q.precio)}</b></li>`).join('')}</ul>`;
 async function cobrarAqui(c, metodo, propina, recibido = null) {
   const r = await hacer(() => api('POST', `/api/cuentas/${c.id}/cobrar`, { metodo, total: c.total, propina, recibido }));
   if (!r) return;
@@ -2013,8 +2027,8 @@ function detalleCaja(c) {
       <div class="rapidos" id="rapidos-pago">${rapidosPago(aPagar)}</div>
       <div class="vuelto ${S.recibido !== '' && Number(S.recibido) < aPagar ? 'falta' : ''}" id="vuelto">${vueltoHtml(aPagar)}</div>
       <button class="btn btn-verde btn-cobrar" data-accion="cobrar" data-id="${c.id}" id="btn-cobrar" ${puedeEfectivo(c) ? '' : 'disabled'}>${textoEfectivo(c)}</button>
-      <details class="caja-mas" ${S.cajaMas ? 'open' : ''}><summary>Ver lo que pidieron o corregir</summary>
-        ${platosDeCuenta(c)}
+      <details class="caja-mas" ${S.cajaMas ? 'open' : ''}><summary>Ver o quitar platos</summary>
+        ${platosDeCuenta(c, true)}
         <label class="campo">Propina<input id="propina" class="entrada" data-campo="propina" type="number" inputmode="numeric" min="0" step="100" placeholder="0" value="${esc(S.propina)}"></label>
         <small class="campo-ayuda falta-texto" id="propina-ayuda" ${propinaExcesiva(c) ? '' : 'hidden'}>La propina es mayor que la cuenta. Revisa el monto.</small>
         <div class="acciones-mp"><button class="btn btn-sec" data-accion="imprimir" data-id="${c.id}">Imprimir otra vez</button>
@@ -2080,7 +2094,8 @@ function vistaCobros() {
       ${segmentos('filtro-cobros', S.filtroCobros, [['todos', 'Todos'], ['efectivo', 'Efectivo'], ['tarjeta', 'Tarjeta']], 'Medio de pago')}
       ${lista.length ? `<ul class="lista-cobros">${lista.map(filaCobro).join('')}</ul><p class="subtitulo">Cada monto es lo que pagó el cliente, con la propina incluida.</p>`
         : `<p class="subtitulo sin-cobros">${r.cuentas ? 'No hay cobros con ese medio de pago.' : 'No se cobró ninguna mesa este día.'}</p>`}
-    </section>`}
+    </section>
+    ${r.quitados.length ? `<section class="panel placa"><h3>Platos quitados en caja</h3><p class="panel-ayuda">${plural(r.quitados.length, 'plato', 'platos')} por ${clp(r.quitados.reduce((t, q) => t + q.precio, 0))}, que no se cobraron.</p>${listaQuitados(r.quitados, true)}</section>` : ''}`}
   </div>`;
 }
 function irDiaCobros(iso) {
@@ -2112,6 +2127,7 @@ async function verCobro(id) {
       <dl class="datos-cobro"><div><dt>Cuenta</dt><dd>${clp(c.total)}</dd></div><div><dt>Propina</dt><dd>${clp(c.propina)}</dd></div></dl>
       <dl class="datos-cobro">${datos.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
       ${notas.length ? `<div class="t-nota">${notas.join('<br>')}</div>` : ''}
+      ${c.quitados.length ? `<div class="grupo-titulo">Quitado en caja</div>${listaQuitados(c.quitados)}` : ''}
     </div>
     <div class="modal-pie"><button class="btn btn-principal" data-accion="cerrar-modal">Cerrar</button></div>`);
 }
@@ -2524,6 +2540,15 @@ document.addEventListener('click', async (e) => {
       break;
 
     // dueño: carta
+    case 'quitar-plato': pedirQuitar(id, Number(el.dataset.plato), Number(el.dataset.precio)); break;
+    case 'confirmar-quitar': {
+      $$('.motivos .btn').forEach((b) => { b.disabled = true; });
+      const r = await hacer(() => api('POST', `/api/cuentas/${id}/quitar`, { plato_id: Number(el.dataset.plato), precio: Number(el.dataset.precio), total: Number(el.dataset.total), motivo: el.dataset.motivo }), 'Plato quitado de la cuenta');
+      if (r) S.cajaMas = true;
+      cerrarModal();
+      render();
+      break;
+    }
     case 'ver-cobro': await verCobro(id); break;
     case 'filtro-cobros': S.filtroCobros = el.dataset.valor; render(); break;
     case 'dia-cobros': irDiaCobros(moverDia(S.diaCobros || fechaIso(ahora()), Number(el.dataset.n))); break;

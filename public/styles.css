@@ -1253,3 +1253,8 @@ a.btn { text-decoration: none; }
 .datos-cobro dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .datos-cobro + .datos-cobro { padding-top: 10px; border-top: 1px solid var(--linea); }
 .codigo-mp { font-size: 14px; }
+.cuenta-platos li { align-items: center; }
+.cuenta-platos li > span { flex: 1; }
+.cuenta-platos .btn { flex: none; min-height: 44px; padding: 0 14px; font-size: 15px; }
+.motivos { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 14px; }
+.quitar-monto { margin: 0 0 16px; font-size: 18px; }
