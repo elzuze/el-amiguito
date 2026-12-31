@@ -47,6 +47,7 @@ const ICONOS = {
   salir: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
   pantalla: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   pantallaSalir: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+  entregar: '<path d="M4 18h16M5 15a7 7 0 0 1 14 0zM12 8V6"/>',
   instalar: '<path d="M12 3v11M7.5 10l4.5 4.5L16.5 10M4 16v4h16v-4"/>',
   seguridad: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
 };
@@ -1305,12 +1306,13 @@ function vistaMozo() {
         <article class="listo ${mozoAtrasado(p.listo_en) ? 'atrasado' : ''}" data-listo="${p.listo_en}">
           <strong class="listo-mesa">Mesa ${p.mesa}</strong>
           <div class="listo-que">${p.items.map((i) => `${i.cantidad}× ${esc(i.nombre)}`).join(', ')}<small>Listo <span data-desde="${p.listo_en}" data-formato="hace">${tiempoTexto(p.listo_en, 'hace')}</span></small></div>
-          <button class="btn btn-verde" data-accion="servido" data-id="${p.id}">Ya lo llevé</button>
+          <button class="btn btn-verde" data-accion="servido" data-id="${p.id}">${icono('entregar')}Entregar</button>
         </article>`).join('')}
     </section>` : '';
   const mesa = S.mesaSel && mesaPorId(S.mesaSel);
   if (!mesa) { S.mesaSel = null; return bloqueAvisos() + bandeja + vistaMesas(); }
-  return vistaMesa(mesa);
+  const otras = [...new Set(listos.filter((p) => p.mesa_id !== mesa.id).map((p) => p.mesa))];
+  return (otras.length ? `<button class="btn btn-verde btn-ancho por-entregar" data-accion="volver">${icono('entregar')}Por entregar: ${otras.length === 1 ? 'mesa' : 'mesas'} ${otras.join(', ')}</button>` : '') + vistaMesa(mesa);
 }
 
 function vistaMesas() {
@@ -1510,11 +1512,11 @@ function resumenCuentaMesa(mesa) {
   const queTrae = (p) => p.items.map((i) => `${i.cantidad}× ${esc(i.nombre)}`).join(', ');
   return `<section class="ya-pedido placa">
     <div class="ya-cab"><h2>Ya pidieron</h2><strong>${clp(cuenta.total)}</strong></div>
+    ${listos.map((p) => `<div class="ya-listo"><span>${queTrae(p)}</span><button class="btn btn-verde" data-accion="servido" data-id="${p.id}">${icono('entregar')}Entregar</button></div>`).join('')}
     <ul class="ya-lista">${[...grupos.values()].map((g) => `<li>
       <span><b>${g.cantidad}×</b> ${esc(g.nombre)}<small>${estados(g)}</small></span>
       ${platoPorId(g.id)?.disponible ? `<button class="btn btn-sec" data-accion="otro-plato" data-id="${g.id}" ${g.exc ? 'data-revisar="1"' : ''} aria-label="Otro ${esc(g.nombre)}">+ Otro</button>` : ''}
     </li>`).join('')}</ul>
-    ${listos.map((p) => `<div class="ya-listo"><span>${queTrae(p)}</span><button class="btn btn-verde" data-accion="servido" data-id="${p.id}">Ya lo llevé</button></div>`).join('')}
     ${mesa.confirmada_en ? `<div class="ya-caja"><span>La cuenta está en caja. Si piden algo más, vuelve a ti para confirmarla.</span><button class="btn btn-sec" data-accion="reabrir-cuenta" data-id="${cuenta.id}">Corregir</button></div>`
       : `<button class="btn ${cuenta.pendientes ? 'btn-sec' : 'btn-principal'} btn-ancho" data-accion="ver-cuenta" data-id="${cuenta.id}">Pedir la cuenta</button>`}
     ${cancelables.length ? `<details class="caja-mas"><summary>Cancelar algo que cocina aún no empieza</summary>
@@ -1685,18 +1687,21 @@ function vistaCocina() {
     <div class="cocina-cab">
       <div>${titulo('Cocina')}</div>
     </div>
-    <section class="riel">
+    ${prep.length && espera.length ? `<button class="btn btn-sec ir-espera" data-accion="ir-espera">${plural(espera.length, 'boleto', 'boletos')} en espera, más abajo</button>` : ''}
+    <div class="rieles ${prep.length ? 'con-prep' : ''}">
+    <section class="riel" id="riel-espera">
       <h3>En espera <span class="cuenta-riel">${espera.length}</span></h3>
       <div class="riel-marco"><div class="riel-pista" data-scroll="espera">
         ${espera.length ? espera.map((p, i) => ticket(p, i)).join('') : '<div class="riel-vacio">Sin boletos en espera.</div>'}
       </div></div>
     </section>
-    <section class="riel">
+    <section class="riel riel-prep">
       <h3>En preparación <span class="cuenta-riel">${prep.length}</span></h3>
       <div class="riel-marco"><div class="riel-pista" data-scroll="prep">
         ${prep.length ? prep.map((p, i) => ticket(p, i)).join('') : '<div class="riel-vacio">Toma un boleto de la fila de espera.</div>'}
       </div></div>
-    </section>`;
+    </section>
+    </div>`;
 }
 
 function ticket(p, i) {
@@ -1732,7 +1737,7 @@ function ticket(p, i) {
         ${pendiente
           ? `<button class="btn btn-ambar" data-accion="tomar" data-id="${p.id}">Tomar pedido</button>`
           : `<button class="btn btn-sec" data-accion="devolver" data-id="${p.id}" title="Devolver a la fila de espera">Devolver</button>
-             <button class="btn btn-verde" data-accion="entregar" data-id="${p.id}">${nMarcados && nMarcados < p.items.length ? `Enviar ${nMarcados} listo${nMarcados === 1 ? '' : 's'}` : 'Todo listo · enviar'}</button>`}
+             <button class="btn btn-verde" data-accion="entregar" data-id="${p.id}">${icono('entregar')}${nMarcados && nMarcados < p.items.length ? `Entregar ${nMarcados} listo${nMarcados === 1 ? '' : 's'}` : 'Entregar todo'}</button>`}
       </div>
     </div>
   </article>`;
@@ -2455,6 +2460,7 @@ document.addEventListener('click', async (e) => {
       break;
 
     // dueño: carta
+    case 'ir-espera': $('#riel-espera')?.scrollIntoView({ block: 'start', behavior: reducido() ? 'auto' : 'smooth' }); break;
     case 'ir-seccion': document.getElementById(`seccion-${id}`)?.scrollIntoView({ block: 'start', behavior: reducido() ? 'auto' : 'smooth' }); break;
     case 'cargar-carta': {
       const c = S.cartaLista;
