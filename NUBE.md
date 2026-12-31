@@ -47,6 +47,9 @@ Railway cobra automáticamente a la tarjeta cada mes. Revisa el precio vigente e
 1. Abre el servicio y entra en **Variables → New Variable**:
    - Nombre: `RESTAURANTE_CLAVE`
    - Valor: la llave del paso 1.
+   Agrega también otra variable, para que el enlace y el sistema usen el mismo puerto:
+   - Nombre: `PORT`
+   - Valor: `3000`
 2. Agrega el disco donde se guardan los datos. Con el botón derecho sobre el servicio, o desde el menú **+ Create**, elige **Volume** y en **Mount path** escribe exactamente:
    ```
    /data
