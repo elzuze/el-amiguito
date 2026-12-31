@@ -1195,3 +1195,6 @@ body { background-image: none; }
 .entrada-extra.btn { gap: 10px; }
 .btn-instalar { border-color: var(--oro-osc); color: var(--oro-claro); }
 @media (max-width: 760px) { .btn-instalar:not([hidden]) + .btn-pantalla { display: none; } }
+.clave-campo { position: relative; display: block; }
+.clave-campo input { width: 100%; padding-right: 92px; }
+.clave-campo .btn-texto { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); min-height: 44px; }

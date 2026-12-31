@@ -18,9 +18,9 @@ Si se instaló con **instalar.bat**, el servidor se enciende solo al prender la 
 Sin la app: en la tablet, abre la dirección en Chrome y elige "Agregar a pantalla de inicio". El botón de pantalla completa de la app (arriba, junto a "Salir") la pone en pantalla completa. La dirección exacta aparece en Seguridad.
 
 ## Primer uso
-1. La primera vez, la app pide crear la **cuenta del dueño** (nombre, apellido y contraseña).
+1. La primera vez, la app pide crear la **cuenta del dueño** (nombre y contraseña).
 2. Después, en **Personal**, el dueño registra a cada trabajador con su nombre, apellido y cargo (mozo, cocina o caja).
-3. Al registrar a un trabajador, la app muestra un **código de activación de 6 dígitos**. Dáselo en persona. La primera vez que entre, escribirá su nombre, ese código y su propia contraseña (6 caracteres como mínimo). Así nadie puede entrar antes que él con su nombre.
+3. Al registrar a un trabajador, la app muestra un **código de activación de 6 dígitos**. Dáselo en persona. La primera vez que entre, escribirá su nombre, ese código y su propia contraseña (4 letras o números como mínimo; el dueño, 6). Así nadie puede entrar antes que él con su nombre.
 4. Si un trabajador olvida su contraseña: en Personal, toca **Reiniciar contraseña** y entrégale el nuevo código.
 5. Si el dueño olvida su contraseña: apaga el servidor y haz doble clic en **recuperar-dueno.bat**. Te mostrará un código de activación. Vuelve a encender el servidor y entra con tu nombre y ese código para crear una contraseña nueva. No se borran ventas ni datos.
 6. La sesión queda abierta todo el día y se cierra sola a la hora de cierre (por defecto a las 20:00). El horario se cambia en Personal → Horario del turno.

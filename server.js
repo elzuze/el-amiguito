@@ -120,14 +120,16 @@ function fijarClave(id, clave) {
   const sal = crypto.randomBytes(16).toString('hex');
   db.prepare('UPDATE trabajadores SET sal = ?, clave_hash = ? WHERE id = ?').run(sal, hashClave(clave, sal), id);
 }
-function validarNuevaClave(clave, confirmar) {
+// el personal puede usar una corta (hay freno a intentos y, en la nube, solo entran equipos aprobados);
+// la del dueño protege ventas y ajustes, así que es más larga
+function validarNuevaClave(clave, cargo) {
   const c = String(clave || '');
-  if (c.length < 6) throw new ErrorApi(400, 'La contraseña debe tener al menos 6 caracteres');
+  const minimo = cargo === 'dueno' ? 6 : 4;
+  if (c.length < minimo) throw new ErrorApi(400, `La contraseña debe tener al menos ${minimo} letras o números`);
   if (c.length > 200) throw new ErrorApi(400, 'La contraseña es demasiado larga');
-  if (/^(.)\1+$/.test(c) || ['123456', '1234567', '12345678', '654321', 'qwerty', 'password', 'contraseña'].includes(c.toLowerCase())) {
+  if (/^(.)\1+$/.test(c) || ['1234', '12345', '4321', '123456', '1234567', '12345678', '654321', 'qwerty', 'password', 'contraseña'].includes(c.toLowerCase())) {
     throw new ErrorApi(400, 'Esa contraseña es muy fácil de adivinar. Usa una más difícil.');
   }
-  if (clave !== confirmar) throw new ErrorApi(400, 'Las contraseñas no coinciden');
 }
 
 // La sesión dura hasta el fin del turno de hoy. Si ya pasó el fin del turno, hasta la medianoche.
@@ -550,20 +552,33 @@ ruta('POST', '/api/configurar', null, (b, p, u, token, req) => {
   // con dispositivos autorizados, solo un dispositivo aprobado con el código de instalación llega hasta aquí
   if (CON_DISPOSITIVOS && !req.dispositivo) throw new ErrorApi(403, 'Dispositivo no autorizado', { dispositivo: false });
   const nombre = texto(b.nombre, 80);
-  if (nombre.split(' ').length < 2) throw new ErrorApi(400, 'Escribe nombre y apellido');
-  validarNuevaClave(b.clave, b.confirmar);
+  if (nombre.length < 2) throw new ErrorApi(400, 'Escribe tu nombre');
+  validarNuevaClave(b.clave, 'dueno');
   const id = db.prepare('INSERT INTO trabajadores (nombre, nombre_clave, cargo, creado_en) VALUES (?,?,?,?)')
     .run(cifrar(nombre), claveNombre(nombre), 'dueno', Date.now()).lastInsertRowid;
   fijarClave(id, b.clave);
   return crearSesion(db.prepare('SELECT * FROM trabajadores WHERE id = ?').get(id));
 });
 
+// acepta el nombre completo o solo una parte ("Rosa" entra como "Rosa Quispe") si no hay dos personas que calcen
+function buscarTrabajador(escrito) {
+  const exacto = db.prepare('SELECT * FROM trabajadores WHERE nombre_clave = ? AND activo = 1').get(claveNombre(escrito));
+  if (exacto) return exacto;
+  const partes = normalizarNombre(escrito).split(' ');
+  const calzan = db.prepare('SELECT * FROM trabajadores WHERE activo = 1').all().filter((t) => {
+    const nombre = normalizarNombre(descifrar(t.nombre)).split(' ');
+    return partes.every((p) => nombre.includes(p));
+  });
+  if (calzan.length > 1) throw new ErrorApi(409, 'Hay más de una persona con ese nombre. Escríbelo completo.');
+  return calzan[0];
+}
 ruta('POST', '/api/entrar', null, (b, p, u, token, req) => {
-  const clave = claveNombre(b.nombre);
-  if (!clave) throw new ErrorApi(400, 'Escribe tu nombre y apellido');
+  if (!claveNombre(b.nombre)) throw new ErrorApi(400, 'Escribe tu nombre');
   const ip = `ip:${ipDe(req)}`;
-  revisarIntentos(clave, ip);
-  const t = db.prepare('SELECT * FROM trabajadores WHERE nombre_clave = ? AND activo = 1').get(clave);
+  revisarIntentos(ip);
+  const t = buscarTrabajador(b.nombre);
+  const clave = t ? t.nombre_clave : claveNombre(b.nombre); // el freno cuenta por persona, se escriba como se escriba
+  revisarIntentos(clave);
   if (!t) { fallo(clave, ip); throw new ErrorApi(401, 'No encontramos ese nombre. Pídele al dueño que te registre.'); }
   const nombre = descifrar(t.nombre);
   if (t.clave_hash && b.registrar) {
@@ -571,14 +586,14 @@ ruta('POST', '/api/entrar', null, (b, p, u, token, req) => {
   }
   if (!t.clave_hash) {
     // primera vez: el trabajador crea su contraseña con el código de activación que le da el dueño
-    if (b.confirmar == null) throw new ErrorApi(409, 'Es tu primera vez: escribe tu código de activación y crea tu contraseña', { primeraVez: true, nombre });
+    if (b.codigo == null) throw new ErrorApi(409, 'Es tu primera vez: escribe tu código de activación y crea tu contraseña', { primeraVez: true, nombre });
     const codigo = descifrar(t.codigo) || '';
     const dado = String(b.codigo || '').replace(/\D/g, '');
     if (!codigo || dado.length !== codigo.length || !crypto.timingSafeEqual(Buffer.from(dado), Buffer.from(codigo))) {
       fallo(clave, ip);
       throw new ErrorApi(401, 'El código de activación no es correcto. Pídeselo al dueño.', { primeraVez: true, nombre });
     }
-    validarNuevaClave(b.clave, b.confirmar);
+    validarNuevaClave(b.clave, t.cargo);
     fijarClave(t.id, b.clave);
     db.prepare('UPDATE trabajadores SET codigo = NULL WHERE id = ?').run(t.id);
     intentos.delete(clave);
@@ -1311,11 +1326,11 @@ ruta('GET', '/api/trabajadores', DUENO, () => db.prepare(`
 
 function validarTrabajador(b, idActual) {
   const nombre = texto(b.nombre, 80);
-  if (nombre.split(' ').length < 2) throw new ErrorApi(400, 'Escribe nombre y apellido');
+  if (nombre.length < 2) throw new ErrorApi(400, 'Escribe el nombre');
   if (!CARGOS.includes(b.cargo)) throw new ErrorApi(400, 'Cargo inválido');
   const clave = claveNombre(nombre);
   const otro = db.prepare('SELECT id FROM trabajadores WHERE nombre_clave = ? AND activo = 1').get(clave);
-  if (otro && otro.id !== idActual) throw new ErrorApi(409, 'Ya hay un trabajador con ese nombre');
+  if (otro && otro.id !== idActual) throw new ErrorApi(409, `Ya hay alguien registrado como "${nombre}". Agrega el apellido o una inicial.`);
   return { nombre, clave, cargo: b.cargo };
 }
 function liberarNombreInactivo(clave) {
@@ -1343,10 +1358,16 @@ ruta('PUT', '/api/trabajadores/(\\d+)', DUENO, (b, [id], u) => {
   }
   liberarNombreInactivo(t.clave);
   db.prepare('UPDATE trabajadores SET nombre = ?, nombre_clave = ?, cargo = ? WHERE id = ?').run(cifrar(t.nombre), t.clave, t.cargo, tid);
+  // quien pasa a dueño crea una contraseña nueva: la del personal puede ser corta
+  let codigo;
+  if (t.cargo === 'dueno' && actual.cargo !== 'dueno') {
+    codigo = generarCodigo();
+    db.prepare('UPDATE trabajadores SET sal = NULL, clave_hash = NULL, codigo = ? WHERE id = ?').run(cifrar(codigo), tid);
+  }
   if (actual.cargo !== t.cargo) ajustarMesas();
   if (actual.cargo !== t.cargo && tid !== u.id) db.prepare('DELETE FROM sesiones WHERE trabajador_id = ?').run(tid);
   avisar('personal');
-  return { ok: true };
+  return { ok: true, codigo };
 });
 ruta('POST', '/api/trabajadores/(\\d+)/reiniciar-clave', DUENO, (b, [id], u) => {
   const tid = entero(id);
@@ -1373,7 +1394,7 @@ ruta('POST', '/api/mi-clave', TODOS, (b, p, u, token, req) => {
   const k = `clave:${u.id}`;
   revisarIntentos(k);
   if (!claveCorrecta(u, b.actual)) { fallo(k, `ip:${ipDe(req)}`); throw new ErrorApi(401, 'La contraseña actual no es correcta'); }
-  validarNuevaClave(b.clave, b.confirmar);
+  validarNuevaClave(b.clave, u.cargo);
   if (claveCorrecta(u, b.clave)) throw new ErrorApi(400, 'La nueva contraseña debe ser distinta de la actual');
   fijarClave(u.id, b.clave);
   // cierra las demás sesiones de esta persona (por si alguien conocía la contraseña anterior)

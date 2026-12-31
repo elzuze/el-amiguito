@@ -477,9 +477,9 @@ function pantallaEntrada(modo, mensaje = '', nombre = '') {
   document.body.classList.remove('con-nav');
   const t = {
     configurar: { h: 'Bienvenido', p: 'Primero crea la cuenta del dueño. Después podrás registrar a tu personal.', boton: 'Crear cuenta del dueño' },
-    entrar: { h: 'Inicia tu turno', p: `Escribe tu nombre con apellido y tu contraseña. La sesión queda abierta hasta las ${S.turno.fin}.`, boton: 'Entrar' },
-    primera: { h: `Hola, ${nombre.split(' ')[0]}`, p: 'Es tu primera vez. Escribe el código de activación que te dio el dueño y crea tu contraseña personal: solo tú la sabrás.', boton: 'Activar y entrar' },
-    registrar: { h: 'Registrarme', p: 'Escribe tu nombre como te registró el dueño, el código de activación que te dio y crea tu contraseña.', boton: 'Crear mi contraseña y entrar' },
+    entrar: { h: 'Inicia tu turno', p: `Escribe tu nombre y tu contraseña. La sesión queda abierta hasta las ${S.turno.fin}.`, boton: 'Entrar' },
+    primera: { h: `Hola, ${nombre.split(' ')[0]}`, p: 'Es tu primera vez. Escribe el código que te dio el dueño e inventa una contraseña.', boton: 'Activar y entrar' },
+    registrar: { h: 'Registrarme', p: 'Escribe tu nombre, el código que te dio el dueño e inventa una contraseña.', boton: 'Entrar' },
   }[modo];
   const pestañas = modo === 'entrar' || modo === 'registrar';
   const conNombre = modo !== 'primera';
@@ -496,16 +496,14 @@ function pantallaEntrada(modo, mensaje = '', nombre = '') {
           <h1 class="split animar">${letras(t.h)}</h1>
           <p>${esc(t.p)}</p>
           ${mensaje ? `<div class="mensaje ${modo === 'primera' ? 'info' : 'error'}" role="alert">${esc(mensaje)}</div>` : ''}
-          ${conNombre ? `<label class="campo">Nombre y apellido
-            <input name="nombre" autocomplete="name" required maxlength="80" placeholder="Ej.: Rosa Quispe" value="${esc(nombre)}" autofocus></label>` : `<input type="hidden" name="nombre" value="${esc(nombre)}">`}
+          ${conNombre ? `<label class="campo">Tu nombre
+            <input name="nombre" autocomplete="name" required maxlength="80" placeholder="Ej.: Rosa" value="${esc(nombre)}" autofocus></label>` : `<input type="hidden" name="nombre" value="${esc(nombre)}">`}
           ${conCodigo ? `<label class="campo">Código de activación
             <input name="codigo" class="entrada-codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required placeholder="000 000" ${modo === 'primera' ? 'autofocus' : ''}>
             ${modo === 'registrar' ? '<small class="campo-ayuda">Te lo da el dueño cuando te agrega en Personal.</small>' : ''}</label>` : ''}
           <label class="campo">${modo === 'entrar' ? 'Contraseña' : 'Nueva contraseña'}
-            <input name="clave" type="password" required minlength="${modo === 'entrar' ? 1 : 6}" autocomplete="${modo === 'entrar' ? 'current-password' : 'new-password'}">
-            ${modo !== 'entrar' ? '<small class="campo-ayuda">Mínimo 6 caracteres.</small>' : ''}</label>
-          ${modo !== 'entrar' ? `<label class="campo">Repite la contraseña
-            <input name="confirmar" type="password" required minlength="6" autocomplete="new-password"></label>` : ''}
+            <span class="clave-campo"><input name="clave" type="${modo === 'entrar' ? 'password' : 'text'}" required autocapitalize="none" spellcheck="false" autocomplete="${modo === 'entrar' ? 'current-password' : 'new-password'}"><button type="button" class="btn-texto" data-accion="ver-clave">${modo === 'entrar' ? 'Ver' : 'Ocultar'}</button></span>
+            ${modo !== 'entrar' ? `<small class="campo-ayuda">${modo === 'configurar' ? 'Mínimo 6 letras o números.' : 'Mínimo 4 letras o números. Evita 1234 o 0000.'}</small>` : ''}</label>
           <button class="btn btn-principal btn-ancho" type="submit">${t.boton}</button>
           ${modo === 'primera' ? '<button class="btn-texto" type="button" data-accion="volver-entrada">No soy yo</button>' : ''}
         </form>
@@ -521,7 +519,7 @@ async function enviarEntrada(f) {
   const fd = new FormData(f);
   const boton = f.querySelector('[type=submit]');
   const cuerpo = { nombre: fd.get('nombre'), clave: fd.get('clave') };
-  if (modoEntrada.modo !== 'entrar') cuerpo.confirmar = fd.get('confirmar');
+  f.clave.type = 'password'; // así el navegador ofrece guardarla
   if (modoEntrada.modo === 'primera' || modoEntrada.modo === 'registrar') cuerpo.codigo = fd.get('codigo');
   if (modoEntrada.modo === 'registrar') cuerpo.registrar = true;
   boton.disabled = true;
@@ -536,6 +534,8 @@ async function enviarEntrada(f) {
     if (e.datos?.yaRegistrado) return pantallaEntrada('entrar', e.message, cuerpo.nombre);
     if (e.datos?.primeraVez && modoEntrada.modo !== 'registrar') return pantallaEntrada('primera', modoEntrada.modo === 'primera' ? e.message : '', e.datos.nombre);
     pantallaEntrada(modoEntrada.modo, e.message, cuerpo.nombre || modoEntrada.nombre);
+    const c = $('#form-entrada [name=codigo]');
+    if (c && cuerpo.codigo) c.value = cuerpo.codigo; // no hay que escribirlo otra vez
   }
 }
 
@@ -984,8 +984,7 @@ function vistaSeguridad() {
         <p class="subtitulo" style="margin-top:0">Al cambiarla se cierran tus otras sesiones abiertas.</p>
         <form id="form-mi-clave" class="form-col" autocomplete="off">
           <label class="campo">Contraseña actual<input type="password" name="actual" required autocomplete="current-password"></label>
-          <label class="campo">Nueva contraseña<input type="password" name="clave" required minlength="6" autocomplete="new-password"><small class="campo-ayuda">Mínimo 6 caracteres. Evita fechas y números seguidos.</small></label>
-          <label class="campo">Repite la nueva<input type="password" name="confirmar" required minlength="6" autocomplete="new-password"></label>
+          <label class="campo">Nueva contraseña<span class="clave-campo"><input type="text" name="clave" required minlength="6" autocomplete="new-password" autocapitalize="none" spellcheck="false"><button type="button" class="btn-texto" data-accion="ver-clave">Ocultar</button></span><small class="campo-ayuda">Mínimo 6 letras o números.</small></label>
           <button class="btn btn-principal" type="submit">Cambiar contraseña</button>
         </form>
       </section>
@@ -1055,7 +1054,7 @@ function vistaPersonal() {
     <section class="panel placa">
       <h3>Agregar trabajador</h3>
       <form id="form-trabajador" class="form-linea" autocomplete="off">
-        <label class="campo">Nombre y apellido<input id="t-nombre" name="nombre" data-conservar required maxlength="80" placeholder="Ej.: Luis Ramírez"></label>
+        <label class="campo">Nombre<input id="t-nombre" name="nombre" data-conservar required maxlength="80" placeholder="Ej.: Luis"></label>
         <label class="campo corto">Cargo<select id="t-cargo" name="cargo" data-conservar>
           <option value="mozo">Mozo</option><option value="cocina">Cocina</option><option value="caja">Caja</option><option value="dueno">Dueño / administrador</option>
         </select></label>
@@ -1109,7 +1108,7 @@ function formTrabajador(t) {
     <form id="form-editar-trabajador" data-id="${t.id}" autocomplete="off">
       <div class="modal-cab"><h2>Editar trabajador</h2><button type="button" class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
       <div class="modal-cuerpo">
-        <label class="campo">Nombre y apellido<input name="nombre" required maxlength="80" value="${esc(t.nombre)}" autofocus></label>
+        <label class="campo">Nombre<input name="nombre" required maxlength="80" value="${esc(t.nombre)}" autofocus></label>
         <label class="campo">Cargo<select name="cargo">${Object.entries(CARGOS).map(([k, v]) => `<option value="${k}" ${k === t.cargo ? 'selected' : ''}>${k === 'dueno' ? 'Dueño / administrador' : v}</option>`).join('')}</select></label>
         <p class="subtitulo" style="margin:0">Si cambias el cargo, su sesión se cierra y al volver a entrar verá su nueva sección.</p>
       </div>
@@ -2140,6 +2139,12 @@ document.addEventListener('click', async (e) => {
         terminarSesion('Sesión cerrada.');
       }
       break;
+    case 'ver-clave': {
+      const c = el.parentElement.querySelector('input');
+      c.type = c.type === 'password' ? 'text' : 'password';
+      el.textContent = c.type === 'password' ? 'Ver' : 'Ocultar';
+      break;
+    }
     case 'volver-entrada': pantallaEntrada('entrar'); break;
     // dueño · ingresos por mes / año
     case 'hist-tipo': {
@@ -2535,6 +2540,7 @@ document.addEventListener('submit', async (e) => {
     r = await hacer(() => api('PUT', `/api/trabajadores/${f.dataset.id}`, { nombre: fd.get('nombre'), cargo: fd.get('cargo') }), 'Trabajador actualizado');
     if (r) {
       cerrarModal();
+      if (r.codigo) mostrarCodigo(fd.get('nombre'), r.codigo, 'ahora es dueño y debe crear una contraseña nueva');
       if (Number(f.dataset.id) === yo().id) { S.sesion.usuario = { ...yo(), nombre: fd.get('nombre'), cargo: fd.get('cargo') }; guardado.set('sesion', S.sesion); montarApp(); }
     }
   }
@@ -2580,7 +2586,7 @@ document.addEventListener('submit', async (e) => {
   }
   if (f.id === 'form-mi-clave') {
     try {
-      await api('POST', '/api/mi-clave', { actual: fd.get('actual'), clave: fd.get('clave'), confirmar: fd.get('confirmar') });
+      await api('POST', '/api/mi-clave', { actual: fd.get('actual'), clave: fd.get('clave') });
       toast('Tu contraseña fue cambiada. Tus otras sesiones se cerraron.', 'ok');
       f.reset();
       r = true;
