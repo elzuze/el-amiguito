@@ -618,6 +618,30 @@ ruta('GET', '/api/estado', TODOS, () => estadoGeneral());
 ruta('GET', '/api/cuentas', ['mozo', 'caja'], () => cuentasAbiertas());
 ruta('GET', '/api/ventas', ['caja'], () => ventasDeHoy());
 ruta('GET', '/api/ingresos', DUENO, () => ingresos());
+// cobros de un día, y el detalle completo de uno
+ruta('GET', '/api/cobros/(\\d{4})-(\\d{2})-(\\d{2})', DUENO, (b, [a, m, d]) => {
+  const desde = new Date(Number(a), Number(m) - 1, Number(d));
+  if (desde.getMonth() !== Number(m) - 1 || desde.getDate() !== Number(d)) throw new ErrorApi(400, 'Fecha inválida');
+  const nombres = new Map(db.prepare('SELECT id, nombre FROM trabajadores').all().map((t) => [t.id, t.nombre]));
+  const cobros = pagadasEntre(desde.getTime(), new Date(Number(a), Number(m) - 1, Number(d) + 1).getTime());
+  return {
+    dia: `${a}-${m}-${d}`, ...resumenPagadas(cobros),
+    cobros: cobros.map((c) => ({ id: c.id, mesa: c.mesa, pagada_en: c.pagada_en, total: c.total, propina: c.propina, metodo_pago: c.metodo_pago,
+      tipo: c.tipo, ultimos: c.ultimos, mozo: descifrar(nombres.get(mozoDeCuenta(c))) || null })),
+  };
+});
+ruta('GET', '/api/cobros/detalle/(\\d+)', DUENO, (b, [id]) => {
+  const c = db.prepare(`SELECT c.*, m.numero AS mesa FROM cuentas c JOIN mesas m ON m.id = c.mesa_id WHERE c.id = ? AND c.estado = 'pagada'`).get(entero(id));
+  if (!c) throw new ErrorApi(404, 'Cobro no encontrado');
+  const mozo = db.prepare('SELECT nombre FROM trabajadores WHERE id = ?').get(mozoDeCuenta(c));
+  const t = db.prepare(`SELECT tipo, marca, ultimos, cuotas, manual, orden_id FROM pagos_tarjeta WHERE cuenta_id = ? AND estado = 'aprobado'`).get(c.id);
+  return {
+    id: c.id, mesa: c.mesa, abierta_en: c.abierta_en, pagada_en: c.pagada_en, total: c.total, propina: c.propina, metodo_pago: c.metodo_pago, recibido: c.recibido,
+    mozo: mozo ? descifrar(mozo.nombre) : null, cajero: descifrar(c.cajero) || null, tarjeta: t || null,
+    pedidos: detalleCuenta(c).pedidos.map((p) => ({ creado_en: p.creado_en, nota: p.nota,
+      items: p.items.map((i) => ({ nombre: i.nombre, precio: i.precio, cantidad: i.cantidad, excepciones: i.excepciones, nota: i.nota })) })),
+  };
+});
 ruta('GET', '/api/historial/mes/(\\d{4})/(\\d{1,2})', DUENO, (b, [a, m]) => {
   const anio = entero(a); const mes = entero(m);
   if (!(anio >= 2000 && anio <= 2100 && mes >= 1 && mes <= 12)) throw new ErrorApi(400, 'Fecha inválida');

@@ -1236,3 +1236,20 @@ body { background-image: none; }
   .riel-prep .t-acciones { position: sticky; bottom: calc(8px + var(--seguro-abajo)); z-index: 2; padding-top: 8px; background: var(--papel); }
   .con-nav .riel-prep .t-acciones { bottom: calc(70px + var(--seguro-abajo)); }
 }
+/* ---------- cobros y su detalle ---------- */
+.lista-cobros { list-style: none; margin: 12px 0; padding: 0; }
+.lista-cobros button { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; min-height: 64px; padding: 10px 4px; border: 0; border-bottom: 1px solid var(--linea); background: none; text-align: left; transition: background-color var(--t-estado) var(--estado); }
+.lista-cobros b { font-weight: 600; font-size: 17px; }
+.lista-cobros small { display: block; color: var(--tinta-3); font-size: 15px; }
+.lista-cobros strong { font-weight: 500; font-size: 19px; color: var(--oro-claro); font-variant-numeric: tabular-nums; }
+@media (hover: hover) { .lista-cobros button:hover { background: rgba(201, 164, 92, .06); } }
+.sin-cobros { margin: 16px 0 4px; }
+.navegar-periodo .entrada { min-width: 0; min-height: 52px; }
+a.btn { text-decoration: none; }
+.cobro-total { margin: 0 0 8px; border-top: 0; }
+.datos-cobro { margin: 14px 0 0; }
+.datos-cobro div { display: flex; justify-content: space-between; gap: 18px; padding: 7px 0; }
+.datos-cobro dt { color: var(--tinta-3); }
+.datos-cobro dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.datos-cobro + .datos-cobro { padding-top: 10px; border-top: 1px solid var(--linea); }
+.codigo-mp { font-size: 14px; }

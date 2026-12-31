@@ -52,11 +52,11 @@ const ICONOS = {
   seguridad: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
 };
 const icono = (n) => `<svg class="icono" viewBox="0 0 24 24" aria-hidden="true">${ICONOS[n] || ''}</svg>`;
-const NOMBRE_VISTA = { panel: 'Hoy', historial: 'Ingresos', rendimiento: 'Rendimiento', propinas: 'Propinas', pagos: 'Pagos', personal: 'Personal', carta: 'Carta', mesas: 'Mesas', seguridad: 'Seguridad', mozo: 'Mozo', cocina: 'Cocina', caja: 'Caja' };
+const NOMBRE_VISTA = { panel: 'Hoy', historial: 'Ingresos', cobros: 'Cobros', rendimiento: 'Rendimiento', propinas: 'Propinas', pagos: 'Pagos', personal: 'Personal', carta: 'Carta', mesas: 'Mesas', seguridad: 'Seguridad', mozo: 'Mozo', cocina: 'Cocina', caja: 'Caja' };
 // el menú del dueño: cuatro apartados; cada uno muestra sus secciones debajo
 const GRUPOS_DUENO = [
   { id: 'hoy', nombre: 'Hoy', icono: 'panel', vistas: ['panel'] },
-  { id: 'ventas', nombre: 'Ventas', icono: 'historial', vistas: ['historial', 'rendimiento', 'propinas'] },
+  { id: 'ventas', nombre: 'Ventas', icono: 'historial', vistas: ['historial', 'cobros', 'rendimiento', 'propinas'] },
   { id: 'local', nombre: 'Local', icono: 'carta', vistas: ['carta', 'mesas', 'personal', 'pagos', 'seguridad'] },
   { id: 'salon', nombre: 'Salón', icono: 'mozo', vistas: ['mozo', 'cocina', 'caja'] },
 ];
@@ -85,7 +85,7 @@ const S = {
   verTodas: false, // mozo: ver también las mesas de los demás
   vistoEn: {}, cocinaPrimera: true, ticketSel: null, marcados: {}, ocultarTicket: null,
   cajaSel: null, recibido: '', propina: '', propinaDe: '', posAparte: false, pagoOk: null, enviandoTarjeta: null, esperaMin: null, // esperaMin: cobro cuya pantalla de espera se dejó a un lado
-  errorMp: '', cartaLista: null, propinas: null, pagos: null, maquinas: null, reparto: {},
+  errorMp: '', cartaLista: null, diaCobros: null, filtroCobros: 'todos', cobros: null, // diaCobros: null = hoy propinas: null, pagos: null, maquinas: null, reparto: {},
   modalPlato: null, lineaNueva: null,
   odos: new Map(),
   eventos: null,
@@ -205,6 +205,7 @@ async function refrescar() {
         cuentas: v === 'mozo' || v === 'caja' ? api('GET', '/api/cuentas') : null,
         ventas: v === 'caja' ? api('GET', '/api/ventas') : null,
         ingresos: v === 'panel' ? api('GET', '/api/ingresos') : null,
+        cobros: v === 'cobros' ? api('GET', `/api/cobros/${S.diaCobros || fechaIso(ahora())}`) : null,
         historial: v === 'historial' ? api('GET', S.hist.tipo === 'mes' ? `/api/historial/mes/${S.hist.anio}/${S.hist.mes}` : `/api/historial/anio/${S.hist.anio}`) : null,
         rendimiento: v === 'rendimiento' ? api('GET', `/api/rendimiento/${S.rendPeriodo}`) : null,
         trabajadores: v === 'personal' || v === 'mesas' ? api('GET', '/api/trabajadores') : null,
@@ -639,7 +640,7 @@ function render() {
   $$('[data-scroll]', vista).forEach((el) => { scrolls[el.dataset.scroll] = el.scrollLeft; });
 
   const entrada = S.animarTitulo && !reducido();
-  const fns = { panel: vistaPanel, historial: vistaHistorial, rendimiento: vistaRendimiento, propinas: vistaPropinas, pagos: vistaPagos, personal: vistaPersonal, carta: vistaCarta, mesas: vistaMesasAdmin, seguridad: vistaSeguridad, mozo: vistaMozo, cocina: vistaCocina, caja: vistaCaja };
+  const fns = { panel: vistaPanel, historial: vistaHistorial, cobros: vistaCobros, rendimiento: vistaRendimiento, propinas: vistaPropinas, pagos: vistaPagos, personal: vistaPersonal, carta: vistaCarta, mesas: vistaMesasAdmin, seguridad: vistaSeguridad, mozo: vistaMozo, cocina: vistaCocina, caja: vistaCaja };
   vista.innerHTML = (fns[S.vista] || vistaMozo)();
   S.animarTitulo = false;
   if (entrada) {
@@ -782,7 +783,7 @@ function vistaPanel() {
       <section class="panel placa"><h3>Platos más vendidos</h3>${rankingPlatos(r.platosTop, 'Aún no hay ventas cobradas hoy.')}</section>
       <section class="panel placa"><h3>Cómo pagaron</h3>${bloqueMetodos(r.porMetodo, r.total, r.propinas)}
         <h3 class="h3-sec">Últimos cobros</h3>
-        ${r.pagadas.length ? `<ul class="ventas-lista" style="max-height:240px">${r.pagadas.map((c) => `<li><span>${hora(c.pagada_en)} · Mesa ${c.mesa} · ${METODOS[c.metodo_pago]?.t || ''}${c.cajero ? ` · ${esc(c.cajero)}` : ''}</span><b>${clp(c.total)}</b></li>`).join('')}</ul>` : '<p class="subtitulo">Todavía no se cobra ninguna mesa hoy.</p>'}
+        ${r.pagadas.length ? `<ul class="lista-cobros">${r.pagadas.slice(0, 6).map(filaCobro).join('')}</ul><a class="btn btn-sec btn-ancho" href="#cobros">Ver todos los cobros</a>` : '<p class="subtitulo">Todavía no se cobra ninguna mesa hoy.</p>'}
       </section>
     </div>
     <p class="pie-dueno">¿Quieres ver meses o años anteriores? Entra a <a href="#historial">Ingresos</a>. ¿Cómo trabaja cada uno? Mira <a href="#rendimiento">Rendimiento</a>.</p>
@@ -2053,6 +2054,69 @@ function resumenVentas() {
 }
 
 /* =========================================================
+   DUEÑO · COBROS (cada pago del día y su detalle)
+   ========================================================= */
+const fechaIso = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const moverDia = (iso, n) => { const [a, m, d] = iso.split('-').map(Number); return fechaIso(new Date(a, m - 1, d + n)); };
+const medioPago = (c) => (c.metodo_pago === 'tarjeta' ? nombreTarjeta(c) : 'Efectivo');
+const filaCobro = (c) => `<li><button data-accion="ver-cobro" data-id="${c.id}" aria-label="Ver el cobro de la mesa ${c.mesa}, ${clp(c.total + c.propina)}">
+  <span><b>Mesa ${c.mesa}</b><small>${hora(c.pagada_en)} · ${esc(medioPago(c))}${c.mozo ? ` · ${esc(c.mozo)}` : ''}</small></span><strong>${clp(c.total + c.propina)}</strong></button></li>`;
+function vistaCobros() {
+  const hoy = fechaIso(ahora());
+  const dia = S.diaCobros || hoy;
+  const [a, m, d] = dia.split('-').map(Number);
+  const r = S.cobros?.dia === dia ? S.cobros : null;
+  const lista = (r?.cobros || []).filter((c) => S.filtroCobros === 'todos' || c.metodo_pago === S.filtroCobros);
+  return `<div class="dueno"><div class="barra-vista"><div>${titulo('Cobros')}<div class="subtitulo">Toca un cobro para ver qué pidieron y cómo pagaron.</div></div>
+      <div class="navegar-periodo"><button class="btn btn-sec" data-accion="dia-cobros" data-n="-1" aria-label="Día anterior">‹</button>
+        <input id="dia-cobros" class="entrada" type="date" data-dia-cobros max="${hoy}" value="${dia}" aria-label="Día">
+        <button class="btn btn-sec" data-accion="dia-cobros" data-n="1" aria-label="Día siguiente" ${dia >= hoy ? 'disabled' : ''}>›</button></div></div>
+    ${!r ? '<div class="vacio"><b>Cargando…</b></div>' : `
+    <div class="tarjetas">
+      <div class="tarjeta placa grande"><small>${dia === hoy ? 'Ventas de hoy' : `Ventas del ${d} de ${MESES[m - 1]}${a === new Date(ahora()).getFullYear() ? '' : ` de ${a}`}`}</small><strong>${clp(r.total)}</strong><span>${plural(r.cuentas, 'cuenta cobrada', 'cuentas cobradas')}</span></div>
+      <div class="tarjeta placa"><small>Propinas</small><strong>${clp(r.propinas)}</strong><span>aparte de las ventas</span></div>
+    </div>
+    <section class="panel placa">
+      ${segmentos('filtro-cobros', S.filtroCobros, [['todos', 'Todos'], ['efectivo', 'Efectivo'], ['tarjeta', 'Tarjeta']], 'Medio de pago')}
+      ${lista.length ? `<ul class="lista-cobros">${lista.map(filaCobro).join('')}</ul><p class="subtitulo">Cada monto es lo que pagó el cliente, con la propina incluida.</p>`
+        : `<p class="subtitulo sin-cobros">${r.cuentas ? 'No hay cobros con ese medio de pago.' : 'No se cobró ninguna mesa este día.'}</p>`}
+    </section>`}
+  </div>`;
+}
+function irDiaCobros(iso) {
+  const hoy = fechaIso(ahora());
+  S.diaCobros = !iso || iso >= hoy ? null : iso; // null sigue siendo "hoy" aunque cambie el día
+  render();
+  refrescar();
+}
+async function verCobro(id) {
+  let c;
+  try { c = await api('GET', `/api/cobros/detalle/${id}`); } catch (e) { toast(e.message, 'error'); return; }
+  const t = c.tarjeta;
+  const datos = [
+    ['Fecha', `${new Date(c.pagada_en).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })}, ${hora(c.pagada_en)}`],
+    ['Atendió', esc(c.mozo || 'Sin mozo')], ['Cobró', esc(c.cajero || 'Sin registro')],
+    ['En la mesa', `desde las ${hora(c.abierta_en)}`],
+    ['Medio de pago', esc(medioPago({ ...c, ...(t || {}) }))],
+    ...(c.metodo_pago === 'tarjeta' && !t ? [['Terminal', 'Otro terminal, confirmado a mano']] : []),
+    ...(t?.marca ? [['Marca', esc(t.marca)]] : []), ...(t?.cuotas > 1 ? [['Cuotas', t.cuotas]] : []),
+    ...(t?.manual ? [['Confirmación', 'A mano, mirando la máquina']] : []), ...(t?.orden_id ? [['N.º en Mercado Pago', `<span class="codigo-mp">${esc(t.orden_id)}</span>`]] : []),
+    ...(c.recibido != null ? [['Pagó con', clp(c.recibido)], ['Vuelto', clp(c.recibido - c.total - c.propina)]] : []),
+  ];
+  const notas = c.pedidos.flatMap((p) => [...(p.nota ? [esc(p.nota)] : []), ...p.items.filter((i) => i.nota || i.excepciones.length)
+    .map((i) => `${esc(i.nombre)}: ${[...i.excepciones.map((e) => esc(EXCEPCIONES[e]?.t || e)), ...(i.nota ? [esc(i.nota)] : [])].join(', ')}`)]);
+  abrirModal(`<div class="modal-cab"><h2>Mesa ${c.mesa}</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
+    <div class="modal-cuerpo">
+      <div class="a-pagar cobro-total"><span>Pagó</span><strong>${clp(c.total + c.propina)}</strong></div>
+      ${platosDeCuenta(c)}
+      <dl class="datos-cobro"><div><dt>Cuenta</dt><dd>${clp(c.total)}</dd></div><div><dt>Propina</dt><dd>${clp(c.propina)}</dd></div></dl>
+      <dl class="datos-cobro">${datos.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+      ${notas.length ? `<div class="t-nota">${notas.join('<br>')}</div>` : ''}
+    </div>
+    <div class="modal-pie"><button class="btn btn-principal" data-accion="cerrar-modal">Cerrar</button></div>`);
+}
+
+/* =========================================================
    DUEÑO · PROPINAS
    ========================================================= */
 const fechaHora = (ms) => new Date(ms).toLocaleString('es-CL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -2460,6 +2524,9 @@ document.addEventListener('click', async (e) => {
       break;
 
     // dueño: carta
+    case 'ver-cobro': await verCobro(id); break;
+    case 'filtro-cobros': S.filtroCobros = el.dataset.valor; render(); break;
+    case 'dia-cobros': irDiaCobros(moverDia(S.diaCobros || fechaIso(ahora()), Number(el.dataset.n))); break;
     case 'ir-espera': $('#riel-espera')?.scrollIntoView({ block: 'start', behavior: reducido() ? 'auto' : 'smooth' }); break;
     case 'ir-seccion': document.getElementById(`seccion-${id}`)?.scrollIntoView({ block: 'start', behavior: reducido() ? 'auto' : 'smooth' }); break;
     case 'cargar-carta': {
@@ -2587,6 +2654,7 @@ document.addEventListener('toggle', (e) => {
   if (e.target.classList?.contains('caja-mas')) S[e.target.dataset.mas ? 'ventasMas' : 'cajaMas'] = e.target.open;
 }, true);
 document.addEventListener('change', async (e) => {
+  if (e.target.matches?.('[data-dia-cobros]')) { irDiaCobros(e.target.value); return; }
   const cuentaMozo = e.target.dataset?.cuentaMozo;
   if (cuentaMozo) { await hacer(() => api('PUT', `/api/cuentas/${cuentaMozo}/mozo`, { mozo_id: Number(e.target.value) }), 'Mozo actualizado'); render(); return; }
   const mesa = e.target.dataset?.mesaMozo;
