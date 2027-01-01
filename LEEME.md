@@ -76,13 +76,13 @@ Necesita Node.js 22.13 o una versión más reciente (no hay que instalar nada m�
 3. Si el cliente está de acuerdo, toca **Cliente conforme · a caja**. Recién ahí la mesa aparece en caja.
 4. El cliente va a caja con el papel. El cajero ve la mesa, quién atendió (lo puede cambiar) y el monto, y cobra.
 
-**Si piden algo más:** el mozo abre la mesa y toca **+ Otro** para repetir un plato, o **+** en cualquier plato de la carta, y luego **Enviar a cocina**. Se suma a la misma cuenta y cocina ve "La mesa pidió algo más". Si la cuenta ya estaba en caja, sale de ahí y el mozo la confirma otra vez. Lo cobrado y la propina se suman al mozo que atendió: se ve en **Caja** y en **Rendimiento**. La propina igual va al fondo común.
+**Si piden algo más:** el mozo abre la mesa y toca **+ Otro** para repetir un plato, o **+** en cualquier plato de la carta, y luego **Enviar a cocina**. Se suma a la misma cuenta y cocina ve "La mesa pidió algo más". Lo que el mozo ya llevó, como una bebida, se suma con **Ya lo entregué** y no pasa por cocina. Si la cuenta ya estaba en caja, sale de ahí y el mozo la confirma otra vez. Lo cobrado y la propina se suman al mozo que atendió: se ve en **Caja** y en **Rendimiento**. La propina igual va al fondo común.
 
 ## Reservas con abono
 
 1. En **Reservas** (caja, o el dueño en **Salón → Reservas**) toca **Nueva reserva**: nombre, día, hora, personas y, si quieres, la mesa.
 2. Elige si **piden al llegar** o **dejan el pedido** escrito, y el monto del abono.
-3. Cobra el abono en efectivo o con la máquina de Mercado Pago. Al pagarse, la reserva queda **Confirmada**.
+3. Cobra el abono en efectivo o con la máquina de Mercado Pago. Si el cliente ya lo pagó, elige **¿Ya pagó el abono?** al anotarla, o toca **El abono ya está pagado**. Al pagarse, la reserva queda **Confirmada**.
 4. Cuando lleguen, caja toca **Ya llegó**, o el mozo lo hace dentro de la mesa. Si dejaron pedido, sale a cocina en ese momento; lo que se haya agotado se avisa y no se envía.
 5. Al cobrar, el abono se descuenta solo. Si consumieron menos, caja ve cuánto devolver.
 

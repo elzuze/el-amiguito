@@ -1273,6 +1273,7 @@ a.btn { text-decoration: none; }
 .caja-platos .cuenta-platos { margin: 0; }
 .caja-platos + .a-pagar { border-top: 0; }
 
+.btn-entregado { margin-top: 10px; }
 /* reservas */
 .caja.reservas { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
 .reserva-dia:not(:first-child) { margin-top: 26px; }

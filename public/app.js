@@ -1393,7 +1393,8 @@ function vistaMesa(mesa) {
           <textarea id="nota-boleto" data-campo="nota-boleto" rows="2" maxlength="200" placeholder="Ej.: traer todo junto">${esc(b.nota)}</textarea>
         </label>
         <div class="boleto-total"><span>Total</span><strong>${odo(`boleto-${mesa.id}`, total)}</strong></div>
-        <button class="btn btn-principal btn-ancho" data-accion="enviar">Enviar a cocina</button>`
+        <button class="btn btn-principal btn-ancho" data-accion="enviar">Enviar a cocina</button>
+        <button class="btn btn-sec btn-ancho btn-entregado" data-accion="enviar-entregado">Ya lo entregué: sumar a la cuenta</button>`
           : '<p class="subtitulo">Lo que elijas de la carta aparecerá aquí.</p>'}
       </div>
     </aside>
@@ -1669,6 +1670,22 @@ function sumarPlato(platoId, boton) {
   if (!reducido()) volarAlBoleto(r, 1, platoPorId(platoId)?.nombre || '', () => {});
 }
 
+// lo que el mozo ya llevó (una bebida, por ejemplo) entra directo a la cuenta, sin boleto para cocina
+async function sumarEntregado(boton) {
+  const mesaId = S.mesaSel;
+  const b = borrador(mesaId);
+  if (b.items.some((it) => !platoPorId(it.plato_id)?.disponible)) { toast('Hay platos agotados en el pedido. Quítalos primero.', 'error'); return; }
+  const que = b.items.map((it) => `${it.cantidad}× ${platoPorId(it.plato_id).nombre}`).join(', ');
+  if (!(await confirmar('¿Ya está en la mesa?', `${que}\nSe suma a la cuenta y cocina no lo recibe.`, 'Sí, ya lo entregué'))) return;
+  boton.disabled = true;
+  const r = await hacer(() => api('POST', '/api/pedidos', { mesa_id: mesaId, nota: b.nota, items: b.items, entregado: true }), 'Sumado a la cuenta como entregado');
+  if (!r) { if (boton.isConnected) boton.disabled = false; return; }
+  delete S.borradores[mesaId];
+  guardarBorradores();
+  S.hojaAbierta = false;
+  render();
+  window.scrollTo({ top: 0 });
+}
 async function enviarBoleto(boton) {
   const mesaId = S.mesaSel;
   const b = borrador(mesaId);
@@ -2116,6 +2133,9 @@ function resumenVentas() {
    RESERVAS CON ABONO (caja y dueño)
    ========================================================= */
 const ESTADO_RESERVA = { pendiente: 'Falta el abono', confirmada: 'Confirmada', llego: 'En la mesa', no_llego: 'No llegó', cancelada: 'Cancelada' };
+const MEDIO_ABONO = { efectivo: 'efectivo', tarjeta: 'tarjeta', transferencia: 'transferencia' };
+const medioAbono = (r) => MEDIO_ABONO[r.abono_metodo || 'transferencia'];
+const medioDevuelto = (r) => ({ efectivo: 'en efectivo', mercado_pago: 'a su tarjeta' }[r.devuelto_metodo] || 'por transferencia');
 const estadoReserva = (r) => (r.atendida ? 'Atendida' : ESTADO_RESERVA[r.estado]);
 const totalItems = (items) => items.reduce((s, i) => s + i.precio * i.cantidad, 0);
 const reservaSel = () => S.reservas?.lista.find((r) => r.id === S.reservaSel);
@@ -2162,8 +2182,8 @@ function detalleReserva(r) {
   const datos = [
     ['Cuándo', `${diaReserva(r.en)}, ${hora(r.en)}`], ['Personas', r.personas], ['Mesa', r.mesa || 'Se elige al llegar'],
     ...(r.telefono ? [['Teléfono', `<a href="tel:${esc(r.telefono.replace(/[^\d+]/g, ''))}">${esc(r.telefono)}</a>`]] : []),
-    ...(r.abonado_en ? [['Abono', `${clp(r.abono)} · ${METODOS[r.abono_metodo].t.toLowerCase()}`], ['Pagado', `${fechaHora(r.abonado_en)}${r.cajero ? `, cobró ${esc(r.cajero)}` : ''}`]] : []),
-    ...(r.devuelto ? [['Devuelto', `${clp(r.devuelto)} · ${r.devuelto_metodo === 'efectivo' ? 'efectivo' : 'a su tarjeta'}`]] : []),
+    ...(r.abonado_en ? [['Abono', `${clp(r.abono)} · ${medioAbono(r)}`], ['Pagado', `${fechaHora(r.abonado_en)}${r.cajero ? `, anotó ${esc(r.cajero)}` : ''}`]] : []),
+    ...(r.devuelto ? [['Devuelto', `${clp(r.devuelto)} ${medioDevuelto(r)}`]] : []),
   ];
   return `<div class="pago placa">
     <div class="caja-cab"><h3>${esc(r.nombre)}</h3><span class="etq ${r.estado === 'pendiente' ? 'etq-aviso' : ''}">${estadoReserva(r)}</span></div>
@@ -2189,6 +2209,7 @@ function abonoReserva(r) {
     <button class="btn btn-principal btn-cobrar" data-accion="abono-tarjeta" data-id="${r.id}" ${S.enviandoTarjeta ? 'disabled' : ''}>Cobrar abono con tarjeta</button>
     ${conMaquina() ? '' : `<p class="subtitulo">${S.reservas?.maquina ? 'Usando otro terminal' : 'La máquina de Mercado Pago no está conectada'}: cobra en otro terminal y toca el botón cuando salga aprobado.</p>`}
     <button class="btn btn-verde btn-cobrar" data-accion="abono-efectivo" data-id="${r.id}">Recibir abono en efectivo</button>
+    <button class="btn btn-sec btn-ancho" data-accion="abono-listo" data-id="${r.id}">El abono ya está pagado</button>
     ${S.reservas?.maquina ? `<button class="btn-texto" data-accion="pos-aparte">${S.posAparte ? 'Volver a la máquina de Mercado Pago' : 'La máquina falla: usar otro terminal'}</button>` : ''}`;
 }
 function llegadaReserva(r) {
@@ -2241,10 +2262,11 @@ function formReserva(r) {
       <label class="campo">Nota (opcional)<textarea name="nota" rows="2" maxlength="200" placeholder="Ej.: cumpleaños, alergia a los mariscos">${esc(r?.nota || '')}</textarea></label>
       ${S.formReserva.pagada ? `<p class="aviso-suave">El abono de ${clp(r.abono)} ya está pagado y no cambia.</p>` : `<div>
         <label class="campo">Abono<input id="reserva-abono" name="abono" type="number" inputmode="numeric" min="100" max="5000000" step="1" required value="${r?.abono || ''}" placeholder="10000"></label>
-        <div class="rapidos" id="reserva-rapidos"></div></div>`}
+        <div class="rapidos" id="reserva-rapidos"></div></div>
+        <label class="campo">¿Ya pagó el abono?<select name="abonado"><option value="">Todavía no</option><option value="transferencia">Sí, por transferencia</option><option value="efectivo">Sí, en efectivo</option><option value="tarjeta">Sí, con tarjeta</option></select></label>`}
     </div>
     <div class="modal-pie"><button type="button" class="btn btn-sec" data-accion="cerrar-modal">Volver</button>
-      <button type="submit" class="btn btn-principal">${S.formReserva.pagada ? 'Guardar cambios' : 'Guardar e ir al abono'}</button></div>
+      <button type="submit" class="btn btn-principal">${S.formReserva.pagada ? 'Guardar cambios' : 'Guardar reserva'}</button></div>
   </form>`, 'ancho');
   pintarPedidoReserva();
 }
@@ -2287,19 +2309,20 @@ function pedirCancelarReserva(r) {
   const boton = (texto, extra, clase = 'btn-sec') => `<button class="btn ${clase}" data-accion="confirmar-cancelar-reserva" data-id="${r.id}" ${extra}>${texto}</button>`;
   const noLlego = r.estado === 'no_llego';
   abrirModal(`<div class="modal-cab"><h2>${noLlego ? 'Devolver el abono' : 'Cancelar la reserva'}</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
-    <div class="modal-cuerpo"><p class="quitar-monto">${esc(r.nombre)}, ${diaReserva(r.en).toLowerCase()} a las ${hora(r.en)}.${r.abonado_en ? ` Abonó <b>${clp(r.abono)}</b> con ${METODOS[r.abono_metodo].t.toLowerCase()}.` : ''}</p>
+    <div class="modal-cuerpo"><p class="quitar-monto">${esc(r.nombre)}, ${diaReserva(r.en).toLowerCase()} a las ${hora(r.en)}.${r.abonado_en ? ` Abonó <b>${clp(r.abono)}</b> ${r.abono_metodo ? 'con' : 'por'} ${medioAbono(r)}.` : ''}</p>
       ${r.abonado_en ? `<div class="motivos">
         ${boton('Devolver en efectivo', 'data-metodo="efectivo"')}
         ${r.abono_metodo === 'tarjeta' ? boton('Devolver a su tarjeta', 'data-metodo="mercado_pago"') : ''}
+        ${r.abono_metodo ? '' : boton('Devolver por transferencia', 'data-metodo="transferencia"')}
         ${noLlego ? '' : boton('Cancelar sin devolver', 'data-metodo=""', 'btn-peligro')}</div>
-        <p class="subtitulo">${r.abono_metodo === 'tarjeta' ? 'La devolución a la tarjeta se hace en la app de Mercado Pago o en el terminal que usaste. Aquí solo queda anotada.' : 'Entrega el dinero de la caja. Aquí queda anotado.'}</p>`
+        <p class="subtitulo">${r.abono_metodo === 'tarjeta' ? 'La devolución a la tarjeta se hace en la app de Mercado Pago o en el terminal que usaste. Aquí solo queda anotada.' : !r.abono_metodo ? 'Haz la devolución desde tu banco o entrega el dinero de la caja.' : 'Entrega el dinero de la caja. Aquí queda anotado.'}</p>`
         : `<div class="motivos">${boton('Sí, cancelar', 'data-metodo=""', 'btn-peligro')}</div>`}</div>
     <div class="modal-pie"><button class="btn btn-sec" data-accion="cerrar-modal">Volver</button></div>`);
 }
 // abonos que entraron y salieron en el día: no son ventas hasta que el cliente viene
 function movimientosReservas(r) {
-  return `<ul class="mov-lista">${r.lista.map((x) => `<li><span>${esc(x.nombre)}<small>${METODOS[x.abono_metodo].t}, ${hora(x.abonado_en)} · reserva para ${diaReserva(x.en).toLowerCase()}</small></span><b>${clp(x.abono)}</b></li>`).join('')}
-    ${r.devueltos.map((x) => `<li><span>${esc(x.nombre)}<small>Devuelto ${x.devuelto_metodo === 'efectivo' ? 'en efectivo' : 'a su tarjeta'}, ${hora(x.devuelto_en)}</small></span><b>−${clp(x.devuelto)}</b></li>`).join('')}</ul>`;
+  return `<ul class="mov-lista">${r.lista.map((x) => `<li><span>${esc(x.nombre)}<small>${mayuscula(medioAbono(x))}, ${hora(x.abonado_en)} · reserva para ${diaReserva(x.en).toLowerCase()}</small></span><b>${clp(x.abono)}</b></li>`).join('')}
+    ${r.devueltos.map((x) => `<li><span>${esc(x.nombre)}<small>Devuelto ${medioDevuelto(x)}, ${hora(x.devuelto_en)}</small></span><b>−${clp(x.devuelto)}</b></li>`).join('')}</ul>`;
 }
 
 /* =========================================================
@@ -2610,6 +2633,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'enviar': enviarBoleto(el); break;
+    case 'enviar-entregado': await sumarEntregado(el); break;
     case 'servido': el.disabled = true; await hacer(() => api('POST', `/api/pedidos/${id}/servido`)); break;
     case 'cancelar-pedido':
       if (await confirmar('¿Cancelar este boleto?', 'Cocina aún no lo ha tomado. Se quitará de la cola y de la cuenta.', 'Sí, cancelar', true)) {
@@ -2760,6 +2784,22 @@ document.addEventListener('click', async (e) => {
       render();
       break;
     }
+    case 'abono-listo': {
+      const r = S.reservas.lista.find((x) => x.id === id);
+      if (!r) break;
+      const boton = (t, metodo) => `<button class="btn btn-sec" data-accion="confirmar-abono-listo" data-id="${id}" data-abono="${r.abono}" data-metodo="${metodo}">${t}</button>`;
+      abrirModal(`<div class="modal-cab"><h2>El abono ya está pagado</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
+        <div class="modal-cuerpo"><p class="quitar-monto">¿Cómo pagó ${esc(r.nombre)} los <b>${clp(r.abono)}</b>?</p>
+          <div class="motivos">${boton('Por transferencia', 'transferencia')}${boton('En efectivo', 'efectivo')}${boton('Con tarjeta', 'tarjeta')}</div>
+          <p class="subtitulo">Revisa antes que el dinero haya llegado. No se cobra nada: la reserva queda confirmada.</p></div>
+        <div class="modal-pie"><button class="btn btn-sec" data-accion="cerrar-modal">Volver</button></div>`);
+      break;
+    }
+    case 'confirmar-abono-listo':
+      $$('.motivos .btn').forEach((b) => { b.disabled = true; });
+      await hacer(() => api('POST', `/api/reservas/${id}/abonar`, { metodo: el.dataset.metodo, abono: Number(el.dataset.abono) }), 'Abono anotado. La reserva quedó confirmada');
+      cerrarModal();
+      break;
     case 'abono-efectivo': {
       const r = S.reservas.lista.find((x) => x.id === id);
       if (r && await confirmar(`¿Recibiste ${clp(r.abono)} en efectivo?`, `Es el abono de ${r.nombre}. La reserva queda confirmada.`, 'Sí, lo recibí')) {
@@ -3033,7 +3073,7 @@ document.addEventListener('submit', async (e) => {
     if (antes && !items.length) { toast('Elige al menos un plato o marca “Piden al llegar”', 'error'); boton.disabled = false; return; }
     const cuerpo = { ...Object.fromEntries(fd), personas: Number(fd.get('personas')), mesa_id: fd.get('mesa_id') || null, abono: pagada ? undefined : Math.round(Number(fd.get('abono'))),
       items: antes ? items.map((i) => ({ plato_id: i.plato_id, cantidad: i.cantidad })) : [] };
-    r = await hacer(() => (id ? api('PUT', `/api/reservas/${id}`, cuerpo) : api('POST', '/api/reservas', cuerpo)), pagada ? 'Reserva actualizada' : 'Reserva anotada. Ahora cobra el abono');
+    r = await hacer(() => (id ? api('PUT', `/api/reservas/${id}`, cuerpo) : api('POST', '/api/reservas', cuerpo)), pagada ? 'Reserva actualizada' : cuerpo.abonado ? 'Reserva confirmada con su abono' : 'Reserva anotada. Ahora cobra el abono');
     if (r) { S.reservaSel = r.id; S.pagoOk = null; S.mesaLlegada = null; cerrarModal(); render(); verDetalleReserva(); }
   }
   if (f.id === 'form-plato') {

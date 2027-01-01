@@ -680,11 +680,13 @@ ruta('GET', '/api/historial/anio/(\\d{4})', DUENO, (b, [a]) => {
 ruta('GET', '/api/rendimiento/(hoy|semana|mes)', DUENO, (b, [periodo]) => rendimiento(periodo));
 
 // un boleto para cocina. Va dentro de una transacción
-function guardarPedido({ cuenta, mesa, mozo, nota, ahora, items }) {
+function guardarPedido({ cuenta, mesa, mozo, nota, ahora, items, entregado = false }) {
   const id = Number(db.prepare('INSERT INTO pedidos (cuenta_id, mesa_id, mozo_id, mozo, nota, creado_en) VALUES (?,?,?,?,?,?)')
     .run(cuenta, mesa, mozo.id, cifrar(mozo.nombre), nota, ahora).lastInsertRowid);
   const ins = db.prepare('INSERT INTO pedido_items (pedido_id, plato_id, nombre, precio, cantidad, excepciones, nota) VALUES (?,?,?,?,?,?,?)');
   for (const it of items) ins.run(id, it.plato_id, it.nombre, it.precio, it.cantidad, JSON.stringify(it.excepciones || []), it.nota || '');
+  // ya entregado (una bebida, un postre): entra servido a la cuenta, sin pasar por cocina ni contar en sus tiempos
+  if (entregado) db.prepare(`UPDATE pedidos SET estado = 'servido', servido_en = ? WHERE id = ?`).run(ahora, id);
   return id;
 }
 ruta('POST', '/api/pedidos', ['mozo'], (b, p, u) => {
@@ -710,10 +712,10 @@ ruta('POST', '/api/pedidos', ['mozo'], (b, p, u) => {
     // si el cliente pide algo más, la cuenta sale de caja hasta que el mozo la confirme otra vez
     const vacia = !db.prepare(`SELECT 1 FROM pedidos WHERE cuenta_id = ? AND estado <> 'cancelado'`).get(cuenta.id);
     db.prepare('UPDATE cuentas SET confirmada_en = NULL, propina = 0, mozo_id = NULL, abierta_en = CASE WHEN ? THEN ? ELSE abierta_en END WHERE id = ?').run(vacia ? 1 : 0, ahora, cuenta.id);
-    return guardarPedido({ cuenta: cuenta.id, mesa: mesa.id, mozo: u, nota: texto(b.nota, 200), ahora,
+    return guardarPedido({ cuenta: cuenta.id, mesa: mesa.id, mozo: u, nota: texto(b.nota, 200), ahora, entregado: b.entregado === true,
       items: items.map((it) => ({ plato_id: it.plato.id, nombre: it.plato.nombre, precio: it.plato.precio, cantidad: it.cantidad, excepciones: it.excepciones, nota: it.nota })) });
   });
-  avisar('nuevo_pedido', { id, mesa: mesa.numero });
+  avisar(b.entregado === true ? 'pedido_servido' : 'nuevo_pedido', { id, mesa: mesa.numero });
   return { id };
 });
 
@@ -1285,8 +1287,10 @@ function reservaDe(id) {
   if (!r) throw new ErrorApi(404, 'Reserva no encontrada');
   return r;
 }
+// abono_metodo NULL con abonado_en = por transferencia (lo mismo para devuelto_metodo con devuelto_en)
+const METODOS_ABONO = [...METODOS, 'transferencia'];
 function confirmarAbono(id, metodo, { cajero, cajero_id }) {
-  db.prepare(`UPDATE reservas SET estado = 'confirmada', abono_metodo = ?, abonado_en = ?, cajero = ?, cajero_id = ? WHERE id = ?`).run(metodo, Date.now(), cajero, cajero_id, id);
+  db.prepare(`UPDATE reservas SET estado = 'confirmada', abono_metodo = ?, abonado_en = ?, cajero = ?, cajero_id = ? WHERE id = ?`).run(metodo === 'transferencia' ? null : metodo, Date.now(), cajero, cajero_id, id);
 }
 function sinPagoEnCurso(r) {
   if (pagoActivoReserva(r.id)) throw new ErrorApi(409, 'El abono se está cobrando con tarjeta. Espera el resultado o cancélalo.');
@@ -1298,7 +1302,7 @@ function abonosEntre(desde, hasta) {
   const devueltos = db.prepare('SELECT id, nombre, devuelto, devuelto_metodo, devuelto_en FROM reservas WHERE devuelto > 0 AND devuelto_en >= ? AND devuelto_en < ? ORDER BY devuelto_en DESC').all(desde, hasta)
     .map((r) => ({ ...r, nombre: descifrar(r.nombre) }));
   const suma = (metodo) => lista.filter((r) => r.abono_metodo === metodo).reduce((s, r) => s + r.abono, 0);
-  return { efectivo: suma('efectivo'), tarjeta: suma('tarjeta'), devuelto: devueltos.reduce((s, r) => s + r.devuelto, 0), lista, devueltos };
+  return { efectivo: suma('efectivo'), tarjeta: suma('tarjeta'), transferencia: suma(null), devuelto: devueltos.reduce((s, r) => s + r.devuelto, 0), lista, devueltos };
 }
 function validarReserva(b, actual) {
   const nombre = texto(b.nombre, 80);
@@ -1370,20 +1374,30 @@ ruta('GET', '/api/reservas', ['caja'], () => {
     })),
   };
 });
-ruta('POST', '/api/reservas', ['caja'], (b) => {
+// "abonado": el cliente ya había pagado el abono, y por qué medio
+function abonoPrevio(b) {
+  if (b.abonado == null || b.abonado === '') return null;
+  if (!METODOS_ABONO.includes(b.abonado)) throw new ErrorApi(400, 'Indica cómo se pagó el abono');
+  return b.abonado;
+}
+ruta('POST', '/api/reservas', ['caja'], (b, p, u) => {
   const r = validarReserva(b);
+  const abonado = abonoPrevio(b);
   const id = Number(db.prepare('INSERT INTO reservas (nombre, telefono, en, personas, mesa_id, nota, items, abono, creado_en) VALUES (?,?,?,?,?,?,?,?,?)')
     .run(r.nombre, r.telefono, r.en, r.personas, r.mesa_id, r.nota, r.items, r.abono, Date.now()).lastInsertRowid);
+  if (abonado) confirmarAbono(id, abonado, { cajero: cifrar(u.nombre), cajero_id: u.id });
   avisar('reservas');
   return { id };
 });
-ruta('PUT', '/api/reservas/(\\d+)', ['caja'], (b, [id]) => {
+ruta('PUT', '/api/reservas/(\\d+)', ['caja'], (b, [id], u) => {
   const actual = reservaDe(id);
   if (!['pendiente', 'confirmada'].includes(actual.estado)) throw new ErrorApi(409, 'Esta reserva ya no se puede cambiar');
   sinPagoEnCurso(actual);
   const r = validarReserva(b, actual);
+  const abonado = actual.estado === 'pendiente' ? abonoPrevio(b) : null;
   db.prepare('UPDATE reservas SET nombre = ?, telefono = ?, en = ?, personas = ?, mesa_id = ?, nota = ?, items = ?, abono = ? WHERE id = ?')
     .run(r.nombre, r.telefono, r.en, r.personas, r.mesa_id, r.nota, r.items, r.abono, actual.id);
+  if (abonado) confirmarAbono(actual.id, abonado, { cajero: cifrar(u.nombre), cajero_id: u.id });
   avisar('reservas');
   return { id: actual.id };
 });
@@ -1401,7 +1415,7 @@ ruta('POST', '/api/reservas/(\\d+)/tarjeta', ['caja'], (b, [id], u) => {
   return mandarAMaquina({ reserva_id: r.id, total: r.abono, propina: 0, monto: r.abono }, u);
 });
 ruta('POST', '/api/reservas/(\\d+)/abonar', ['caja'], (b, [id], u) => {
-  if (!METODOS.includes(b.metodo)) throw new ErrorApi(400, 'Elige un método de pago');
+  if (!METODOS_ABONO.includes(b.metodo)) throw new ErrorApi(400, 'Elige un método de pago');
   const r = reservaPorAbonar(id, b);
   confirmarAbono(r.id, b.metodo, { cajero: cifrar(u.nombre), cajero_id: u.id });
   avisar('reservas');
@@ -1453,9 +1467,9 @@ ruta('POST', '/api/reservas/(\\d+)/cancelar', ['caja'], (b, [id]) => {
   const pagado = !!r.abonado_en;
   if (pagado && typeof b.devolver !== 'boolean') throw new ErrorApi(400, 'Indica si el abono se devuelve');
   const metodo = pagado && b.devolver ? b.metodo : null;
-  if (pagado && b.devolver && !['efectivo', 'mercado_pago'].includes(metodo)) throw new ErrorApi(400, 'Indica cómo se devuelve el abono');
+  if (pagado && b.devolver && !['efectivo', 'mercado_pago', 'transferencia'].includes(metodo)) throw new ErrorApi(400, 'Indica cómo se devuelve el abono');
   db.prepare(`UPDATE reservas SET estado = 'cancelada', devuelto = ?, devuelto_metodo = ?, devuelto_en = ? WHERE id = ?`)
-    .run(metodo ? r.abono : 0, metodo, metodo ? Date.now() : null, r.id);
+    .run(metodo ? r.abono : 0, metodo === 'transferencia' ? null : metodo, metodo ? Date.now() : null, r.id);
   avisar('reservas');
   return { ok: true };
 });
