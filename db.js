@@ -238,6 +238,59 @@ CREATE TABLE IF NOT EXISTS reparto_partes (
   PRIMARY KEY (reparto_id, trabajador_id)
 );
 `);
+// ---------- reservas con abono ----------
+// lo que se descontó de la cuenta por el abono de una reserva (el total sigue siendo la venta completa)
+if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'abono')) {
+  db.exec('ALTER TABLE cuentas ADD COLUMN abono INTEGER NOT NULL DEFAULT 0 CHECK (abono >= 0)');
+}
+db.exec(`
+CREATE TABLE IF NOT EXISTS reservas (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  nombre          TEXT NOT NULL,             -- cifrado
+  telefono        TEXT,                      -- cifrado
+  en              INTEGER NOT NULL,          -- día y hora de la reserva
+  personas        INTEGER NOT NULL CHECK (personas > 0),
+  mesa_id         INTEGER REFERENCES mesas(id),
+  nota            TEXT NOT NULL DEFAULT '',
+  items           TEXT NOT NULL DEFAULT '[]', -- lo que dejó pedido; vacío = pide al llegar
+  estado          TEXT NOT NULL DEFAULT 'pendiente'
+                  CHECK (estado IN ('pendiente','confirmada','llego','no_llego','cancelada')),
+  abono           INTEGER NOT NULL CHECK (abono > 0),
+  abono_metodo    TEXT CHECK (abono_metodo IN ('efectivo','tarjeta')),
+  abonado_en      INTEGER,                   -- NULL = falta pagar el abono
+  cajero_id       INTEGER REFERENCES trabajadores(id),
+  cajero          TEXT,                      -- cifrado
+  devuelto        INTEGER NOT NULL DEFAULT 0,
+  devuelto_metodo TEXT CHECK (devuelto_metodo IN ('efectivo','mercado_pago')),
+  devuelto_en     INTEGER,
+  cuenta_id       INTEGER REFERENCES cuentas(id),
+  creado_en       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reservas_en ON reservas(en);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reservas_cuenta ON reservas(cuenta_id) WHERE cuenta_id IS NOT NULL;
+`);
+// los cobros con tarjeta ahora son de una cuenta o del abono de una reserva. SQLite no deja quitar
+// un NOT NULL: se copia la tabla completa dentro de una transacción (si algo falla, queda como estaba)
+if (!db.prepare('PRAGMA table_info(pagos_tarjeta)').all().some((c) => c.name === 'reserva_id')) {
+  transaccion(() => {
+    const antes = db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pagos_tarjeta'`).get().sql;
+    const nueva = antes.replace(/pagos_tarjeta/, 'pagos_tarjeta_nueva')
+      .replace(/cuenta_id\s+INTEGER NOT NULL REFERENCES cuentas\(id\),/, 'cuenta_id INTEGER REFERENCES cuentas(id),\n  reserva_id INTEGER REFERENCES reservas(id),');
+    if (!nueva.includes('reserva_id')) throw new Error('No se pudo actualizar la tabla de pagos con tarjeta');
+    db.exec(nueva);
+    const cols = db.prepare('PRAGMA table_info(pagos_tarjeta)').all().map((c) => c.name).join(', ');
+    db.exec(`INSERT INTO pagos_tarjeta_nueva (${cols}) SELECT ${cols} FROM pagos_tarjeta`);
+    const n = (t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
+    if (n('pagos_tarjeta') !== n('pagos_tarjeta_nueva')) throw new Error('La copia de los pagos con tarjeta quedó incompleta');
+    db.exec('DROP TABLE pagos_tarjeta; ALTER TABLE pagos_tarjeta_nueva RENAME TO pagos_tarjeta;');
+  });
+}
+db.exec(`
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pagos_activo ON pagos_tarjeta(cuenta_id) WHERE estado IN ('creando','esperando','revisar');
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pagos_reserva ON pagos_tarjeta(reserva_id) WHERE estado IN ('creando','esperando','revisar');
+CREATE INDEX IF NOT EXISTS idx_pagos_cuenta ON pagos_tarjeta(cuenta_id);
+CREATE INDEX IF NOT EXISTS idx_pagos_verificar ON pagos_tarjeta(verificar) WHERE verificar = 1;
+`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS dispositivos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

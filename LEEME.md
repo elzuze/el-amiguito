@@ -29,7 +29,7 @@ Sin la app: en la tablet, abre la dirección en Chrome y elige "Agregar a pantal
 - **Dueño**: ve Ingresos (el día en vivo, la semana, los platos más vendidos y las ventas por mozo), Personal, Carta, Mesas y Seguridad (su contraseña y las sesiones abiertas). También puede abrir Mozo, Cocina y Caja.
 - **Mozo**: ve las mesas con sus colores, toma pedidos y recibe el aviso cuando cocina entrega.
 - **Cocina**: ve los boletos ordenados por tiempo, los toma y los entrega.
-- **Caja**: ve el total de cada mesa y cobra en efectivo o con tarjeta.
+- **Caja**: ve el total de cada mesa, cobra en efectivo o con tarjeta y lleva las reservas.
 
 ## Colores de las mesas
 - Amarillo suave: está esperando su plato. Se va poniendo rojo a medida que pasa el tiempo (a los 25 minutos ya está rojo).
@@ -77,3 +77,15 @@ Necesita Node.js 22.13 o una versión más reciente (no hay que instalar nada m�
 4. El cliente va a caja con el papel. El cajero ve la mesa, quién atendió (lo puede cambiar) y el monto, y cobra.
 
 **Si piden algo más:** el mozo abre la mesa y toca **+ Otro** para repetir un plato, o **+** en cualquier plato de la carta, y luego **Enviar a cocina**. Se suma a la misma cuenta y cocina ve "La mesa pidió algo más". Si la cuenta ya estaba en caja, sale de ahí y el mozo la confirma otra vez. Lo cobrado y la propina se suman al mozo que atendió: se ve en **Caja** y en **Rendimiento**. La propina igual va al fondo común.
+
+## Reservas con abono
+
+1. En **Reservas** (caja, o el dueño en **Salón → Reservas**) toca **Nueva reserva**: nombre, día, hora, personas y, si quieres, la mesa.
+2. Elige si **piden al llegar** o **dejan el pedido** escrito, y el monto del abono.
+3. Cobra el abono en efectivo o con la máquina de Mercado Pago. Al pagarse, la reserva queda **Confirmada**.
+4. Cuando lleguen, caja toca **Ya llegó**, o el mozo lo hace dentro de la mesa. Si dejaron pedido, sale a cocina en ese momento; lo que se haya agotado se avisa y no se envía.
+5. Al cobrar, el abono se descuenta solo. Si consumieron menos, caja ve cuánto devolver.
+
+- **Ventas:** el abono no cuenta como venta el día que se recibe, sino cuando se cobra la mesa. El dinero que entró y salió por abonos se ve en **Cobros** y en caja, **Más detalles**. Si el cliente no llega y el abono se queda en el local, tampoco se suma a las ventas.
+- **Devoluciones a tarjeta:** se hacen en la app de Mercado Pago. Aquí solo quedan anotadas.
+- El nombre y el teléfono del cliente se guardan cifrados.
