@@ -19,22 +19,21 @@ Sin la app: en la tablet, abre la dirección en Chrome y elige "Agregar a pantal
 
 ## Primer uso
 1. La primera vez, la app pide crear la **cuenta del dueño** (nombre y contraseña).
-2. Después, en **Personal**, el dueño registra a cada trabajador con su nombre, apellido y cargo (mozo, cocina o caja).
+2. Después, en **Personal**, el dueño registra a cada trabajador con su nombre, apellido y cargo (mozo o caja).
 3. Al registrar a un trabajador, la app muestra un **código de activación de 6 dígitos**. Dáselo en persona. La primera vez que entre, escribirá su nombre, ese código y su propia contraseña (4 letras o números como mínimo; el dueño, 6). Así nadie puede entrar antes que él con su nombre.
 4. Si un trabajador olvida su contraseña: en Personal, toca **Reiniciar contraseña** y entrégale el nuevo código.
 5. Si el dueño olvida su contraseña: apaga el servidor y haz doble clic en **recuperar-dueno.bat**. Te mostrará un código de activación. Vuelve a encender el servidor y entra con tu nombre y ese código para crear una contraseña nueva. No se borran ventas ni datos.
 6. La sesión queda abierta todo el día y se cierra sola a la hora de cierre (por defecto a las 20:00). El horario se cambia en Personal → Horario del turno.
 
 ## Quién ve qué
-- **Dueño**: ve Ingresos (el día en vivo, la semana, los platos más vendidos y las ventas por mozo), Personal, Carta, Mesas y Seguridad (su contraseña y las sesiones abiertas). También puede abrir Mozo, Cocina y Caja.
-- **Mozo**: ve las mesas con sus colores, toma pedidos y recibe el aviso cuando cocina entrega.
-- **Cocina**: ve los boletos ordenados por tiempo, los toma y los entrega.
+- **Dueño**: ve Ingresos (el día en vivo, la semana, los platos más vendidos y las ventas por mozo), Personal, Carta, Mesas y Seguridad (su contraseña y las sesiones abiertas). También puede abrir Mozo y Caja.
+- **Mozo**: ve sus mesas, elige lo que piden y lo anota en la cuenta cuando ya lo entregó.
 - **Caja**: ve el total de cada mesa, cobra en efectivo o con tarjeta y lleva las reservas.
 
 ## Colores de las mesas
-- Amarillo suave: está esperando su plato. Se va poniendo rojo a medida que pasa el tiempo (a los 25 minutos ya está rojo).
-- Verde: el plato ya fue entregado.
-- Color normal: mesa libre o cuenta ya pagada.
+- Verde: mesa en uso.
+- Amarillo: la cuenta ya está en caja.
+- Color normal: mesa libre.
 
 ## App Android (para desarrolladores)
 El código está en `android/`: una sola pantalla en Java que abre el sistema del local a pantalla completa y lo busca sola en el WiFi. Para compilar, ejecuta **compilar-apk.bat**. Usa el JDK 17 y el Android SDK de `%LOCALAPPDATA%\ElAmiguito-build`, sin Android Studio. El resultado queda en `public/el-amiguito.apk`, y el servidor lo ofrece para descargar.
@@ -63,27 +62,34 @@ Necesita Node.js 22.13 o una versión más reciente (no hay que instalar nada m�
 - **Propinas:** caja las agrega al cobrar o con **Agregar propina**. Van a un fondo aparte de las ventas, que el dueño reparte en **Propinas**. El sistema registra el reparto; el dinero se entrega fuera de él.
 - **Imprimir la cuenta:** sale por la impresora de la máquina de Mercado Pago, sin abrir ninguna ventana. Es una pre-cuenta, no una boleta.
 
-## Mesas de cada mozo y avisos de demora
+## Mesas de cada mozo y avisos
 
 - **Mesas:** se dividen solas entre los mozos. El dueño las cambia en **Mesas**, o las reparte de nuevo entre todos o solo entre los que están en turno. Cada mozo ve sus mesas y puede tocar **Todas** para cubrir a un compañero.
-- **Avisos:** cocina recibe un aviso cuando un boleto pasa su meta (se repite cada 5 minutos) y el mozo cuando un plato listo sigue sin llevarse (cada 3 minutos). También se le avisa una vez si cocina se demora con su mesa. Las metas se cambian en **Personal → Tiempos de entrega**.
+- **Avisos:** caja recibe un aviso cuando un mozo manda una cuenta. Se silencia con la campana de arriba.
 - La app debe estar abierta. Con HTTPS (en la nube), **Activar avisos** permite verlos aunque haya otra app delante; por el WiFi del local, sin HTTPS, salen dentro de la app con sonido.
 
 ## Cómo se paga una mesa
 
-1. El mozo marca los platos como servidos. Cuando piden la cuenta, abre la mesa y toca **Cuenta**.
-2. Elige la propina y toca **Imprimir papel**. Sale por la máquina de Mercado Pago, que está en caja; lo lleva a la mesa.
+1. El mozo abre la mesa, elige lo que piden y se lo dice a cocina. Queda guardado en su equipo como **Por anotar**. Cuando lo entrega, toca **Ya lo entregué: anotar** y entra a la cuenta. Al final toca **Pedir la cuenta**.
+2. Elige la propina y el **garzón que atendió** (viene puesto quien anotó los pedidos; si se usa un equipo compartido, se cambia ahí) y toca **Imprimir papel**. Sale por la máquina de Mercado Pago, que está en caja; lo lleva a la mesa.
 3. Si el cliente está de acuerdo, toca **Cliente conforme · a caja**. Recién ahí la mesa aparece en caja.
 4. El cliente va a caja con el papel. El cajero ve la mesa, quién atendió (lo puede cambiar) y el monto, y cobra.
 
-**Si piden algo más:** el mozo abre la mesa y toca **+ Otro** para repetir un plato, o **+** en cualquier plato de la carta, y luego **Enviar a cocina**. Se suma a la misma cuenta y cocina ve "La mesa pidió algo más". Lo que el mozo ya llevó, como una bebida, se suma con **Ya lo entregué** y no pasa por cocina. Si la cuenta ya estaba en caja, sale de ahí y el mozo la confirma otra vez. Lo cobrado y la propina se suman al mozo que atendió: se ve en **Caja** y en **Rendimiento**. La propina igual va al fondo común.
+**Si piden algo más:** el mozo abre la mesa, elige con **+ Otro** o **+**, y lo anota cuando lo entrega. Queda aparte, como **Después pidieron**, y se suma a la misma cuenta. Si la cuenta ya estaba en caja, sale de ahí y el mozo la confirma otra vez. Lo cobrado y la propina se suman al mozo que atendió: se ve en **Hoy**, **Ingresos**, **Caja** y **Rendimiento**. La propina igual va al fondo común.
+
+**Lo que aún no se anota** solo se ve en el equipo de ese mozo: ni caja ni el dueño lo ven, y la mesa les aparece libre.
+
+**Para corregir:** el dueño puede eliminar un plato en la mesa, y caja cuando ya recibió la cuenta. Siempre se pide el motivo.
+
+## Lo que ve el dueño
+En **Hoy** y en **Ingresos** (por mes o por año): ventas, mesas más usadas, lo más pedido, cómo pagaron y las propinas de cada mozo. Se cuentan las mesas ya cobradas.
 
 ## Reservas con abono
 
 1. En **Reservas** (caja, o el dueño en **Salón → Reservas**) toca **Nueva reserva**: nombre, día, hora, personas y, si quieres, la mesa.
 2. Elige si **piden al llegar** o **dejan el pedido** escrito, y el monto del abono.
 3. Cobra el abono en efectivo o con la máquina de Mercado Pago. Si el cliente ya lo pagó, elige **¿Ya pagó el abono?** al anotarla, o toca **El abono ya está pagado**. Al pagarse, la reserva queda **Confirmada**.
-4. Cuando lleguen, caja toca **Ya llegó**, o el mozo lo hace dentro de la mesa. Si dejaron pedido, sale a cocina en ese momento; lo que se haya agotado se avisa y no se envía.
+4. Cuando lleguen, caja toca **Ya llegó**, o el mozo lo hace dentro de la mesa. Si dejaron pedido, entra a la cuenta en ese momento y hay que avisarle a cocina; lo que se haya agotado se avisa y no se anota.
 5. Al cobrar, el abono se descuenta solo. Si consumieron menos, caja ve cuánto devolver.
 
 - **Ventas:** el abono no cuenta como venta el día que se recibe, sino cuando se cobra la mesa. El dinero que entró y salió por abonos se ve en **Cobros** y en caja, **Más detalles**. Si el cliente no llega y el abono se queda en el local, tampoco se suma a las ventas.

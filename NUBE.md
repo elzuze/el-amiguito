@@ -76,7 +76,7 @@ Railway cobra automáticamente a la tarjeta cada mes. Revisa el precio vigente e
 ## Paso 7: autorizar las tablets y celulares del personal
 
 1. En cada dispositivo, abre la dirección y toca **Solicitar acceso**. Aparece un código como `K7Q-4MZ`.
-2. El dueño va a **Seguridad → Dispositivos autorizados**, escribe ese código y un nombre (por ejemplo "Tablet cocina") y toca **Aprobar**.
+2. El dueño va a **Seguridad → Dispositivos autorizados**, escribe ese código y un nombre (por ejemplo "Tablet caja") y toca **Aprobar**.
 3. La pantalla del dispositivo se abre sola en unos segundos.
 4. Para instalarla como app:
    - **Android:** en Chrome, menú ⋮ → **Instalar app**.

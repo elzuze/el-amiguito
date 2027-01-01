@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS cuentas (
   cajero      TEXT
 );
 
--- Un pedido = un boleto que viaja del mozo a cocina
+-- Un pedido = lo que el mozo entregó y anotó de una vez en la mesa. Entra como 'servido';
+-- los demás estados y cocinero_id son de la versión con cocina y se conservan por su historial
 CREATE TABLE IF NOT EXISTS pedidos (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   cuenta_id   INTEGER NOT NULL REFERENCES cuentas(id),
