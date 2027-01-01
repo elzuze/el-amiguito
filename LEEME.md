@@ -28,7 +28,7 @@ Sin la app: en la tablet, abre la dirección en Chrome y elige "Agregar a pantal
 ## Quién ve qué
 - **Dueño**: ve Ingresos (el día en vivo, la semana, los platos más vendidos y las ventas por mozo), Personal, Carta, Mesas y Seguridad (su contraseña y las sesiones abiertas). También puede abrir Mozo y Caja.
 - **Mozo**: ve sus mesas, elige lo que piden y lo anota en la cuenta cuando ya lo entregó.
-- **Caja**: ve el total de cada mesa, cobra en efectivo o con tarjeta y lleva las reservas.
+- **Caja**: ve el total de cada mesa, cobra en efectivo, con tarjeta o por transferencia y lleva las reservas.
 
 ## Colores de las mesas
 - Verde: mesa en uso.
@@ -57,6 +57,7 @@ Necesita Node.js 22.13 o una versión más reciente (no hay que instalar nada m�
 ## Tarjetas y propinas
 
 - **Tarjeta:** el dueño conecta la máquina de Mercado Pago en **Pagos** (pasos en NUBE.md). Caja toca **Cobrar con tarjeta** y se abre una pantalla de espera; la cuenta se cierra sola cuando el pago sale aprobado. Sin máquina conectada, caja cobra con otro terminal y confirma a mano.
+- **Transferencia:** el cliente transfiere a la cuenta del restaurante y caja toca **Cobrar transferencia** cuando ve el dinero en el banco. El sistema no se conecta al banco: lo confirma caja.
 - **Si Mercado Pago no responde:** la pantalla pide mirar la máquina. Confirma solo si ahí se ve aprobado.
 - **Devoluciones:** se hacen desde la app de Mercado Pago. El sistema no las descuenta de los ingresos.
 - **Propinas:** caja las agrega al cobrar o con **Agregar propina**. Van a un fondo aparte de las ventas, que el dueño reparte en **Propinas**. El sistema registra el reparto; el dinero se entrega fuera de él.
@@ -80,6 +81,14 @@ Necesita Node.js 22.13 o una versión más reciente (no hay que instalar nada m�
 **Lo que aún no se anota** solo se ve en el equipo de ese mozo: ni caja ni el dueño lo ven, y la mesa les aparece libre.
 
 **Para corregir:** el dueño puede eliminar un plato en la mesa, y caja cuando ya recibió la cuenta. Siempre se pide el motivo.
+
+## Pedidos para llevar
+
+1. El mozo (en **Mesas**) o caja tocan **Para llevar → + Nuevo pedido** y escriben a nombre de quién es. No ocupa ninguna mesa y puede haber varios a la vez.
+2. Eligen los platos y lo anotan. Si lo anotó caja, queda listo para cobrar de inmediato; si lo anotó un mozo, toca **Pedir la cuenta** para mandarlo a caja.
+3. Se cobra igual que una mesa. Parte sin propina, pero se puede agregar. El nombre del cliente se guarda cifrado y no se envía a Mercado Pago.
+
+En **Hoy** y en **Ingresos** se ve cuántos fueron para llevar. No cuentan como mesas usadas.
 
 ## Lo que ve el dueño
 En **Hoy** y en **Ingresos** (por mes o por año): ventas, mesas más usadas, lo más pedido, cómo pagaron y las propinas de cada mozo. Se cuentan las mesas ya cobradas.

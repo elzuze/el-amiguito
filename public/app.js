@@ -24,7 +24,7 @@ const EXCEPCIONES = {
   sin_cebolla: { t: 'Sin cebolla', choca: [], alergia: false },
   vegetariano: { t: 'Vegetariano', choca: ['pescado', 'mariscos'], alergia: false },
 };
-const METODOS = { efectivo: { t: 'Efectivo', s: 'calcula el vuelto' }, tarjeta: { t: 'Tarjeta', s: 'débito o crédito' } };
+const METODOS = { efectivo: { t: 'Efectivo', s: 'calcula el vuelto' }, tarjeta: { t: 'Tarjeta', s: 'débito o crédito' }, transferencia: { t: 'Transferencia', s: 'directo al banco' } };
 const CARGOS = { dueno: 'Dueño', mozo: 'Mozo', caja: 'Caja' };
 const ICONOS = {
   panel: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>',
@@ -40,6 +40,7 @@ const ICONOS = {
   salir: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
   pantalla: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   pantallaSalir: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+  llevar: '<path d="M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2"/>',
   entregar: '<path d="M4 18h16M5 15a7 7 0 0 1 14 0zM12 8V6"/>',
   campana: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/>',
   campanaNo: '<path d="M6 16V11a6 6 0 0 1 9.5-4.9M18 11v5l1.5 2H9M10 20.5h4M4 4l16 16"/>',
@@ -79,7 +80,8 @@ const S = {
   ultimaDe: {}, // la última sección que se vio en cada apartado del dueño
   verTodas: false, // mozo: ver también las mesas de los demás
   cajaSel: null, recibido: '', propina: '', propinaDe: '', posAparte: false, pagoOk: null, enviandoTarjeta: null, esperaMin: null, // esperaMin: cobro cuya pantalla de espera se dejó a un lado
-  errorMp: '', cartaLista: null, diaCobros: null, filtroCobros: 'todos', cobros: null, // diaCobros: null = hoy propinas: null, pagos: null, maquinas: null, reparto: {},
+  errorMp: '', cartaLista: null, diaCobros: null, filtroCobros: 'todos', cobros: null, // diaCobros: null = hoy
+  propinas: null, pagos: null, maquinas: null, reparto: {},
   modalPlato: null, lineaNueva: null,
   reservas: null, reservaSel: null, formReserva: null, mesaLlegada: null,
   odos: new Map(),
@@ -251,7 +253,7 @@ async function sondear() {
   } catch { if (S.sondeo) setConexion(false); }
 }
 function alCambio(d) {
-    if (d.tipo === 'cuenta_lista' && S.vista === 'caja') { sonar(); notificar(`Mesa ${d.mesa} va a pagar`, clp(d.monto), `cuenta-${d.id}`); cartel(`Mesa ${d.mesa} va a pagar ${clp(d.monto)}`, 'ok', 7000); }
+    if (d.tipo === 'cuenta_lista' && S.vista === 'caja') { sonar(); notificar(`${d.quien} va a pagar`, clp(d.monto), `cuenta-${d.id}`); cartel(`${d.quien} va a pagar ${clp(d.monto)}`, 'ok', 7000); }
     if (d.tipo === 'pago_tarjeta' && ['caja', 'reservas'].includes(S.vista) && d.id) pagoCambio(d);
   programarRefresco();
 }
@@ -571,6 +573,7 @@ function cambiarVista(v) {
   S.vista = v;
   S.animarTitulo = true;
   S.hojaAbierta = false;
+  if (typeof S.mesaSel === 'string') S.mesaSel = null; // el pedido para llevar se abre aparte en mozo y en caja
   history.replaceState(null, '', `#${v}`);
   marcarNav();
   window.scrollTo({ top: 0 });
@@ -580,7 +583,18 @@ function cambiarVista(v) {
 
 /* ---------- utilidades de datos ---------- */
 const platoPorId = (id) => S.datos?.platos.find((p) => p.id === id);
-const mesaPorId = (id) => S.datos?.mesas.find((m) => m.id === id);
+const mesaPorId = (id) => (typeof id === 'string' ? pedidoLlevar(id) : S.datos?.mesas.find((m) => m.id === id));
+/* Un pedido para llevar se maneja como una mesa más. Su clave es "c" y el número de la cuenta o, mientras
+   no se anota nada, "n" y la hora en que se abrió: hasta entonces solo existe en este equipo. */
+function pedidoLlevar(clave) {
+  const c = S.cuentas.find((x) => x.llevar && `c${x.id}` === clave);
+  const b = S.borradores[clave];
+  if (!c && !b?.nuevo && !(b?.nombre && b.items.length)) return undefined;
+  return { id: clave, llevar: 1, cliente: c?.cliente ?? b.nombre, cuenta_id: c?.id ?? null, confirmada_en: c?.confirmada_en ?? null, total: c?.total ?? 0 };
+}
+const lugar = (x) => (x.llevar ? `Para llevar · ${x.cliente || ''}` : `Mesa ${x.mesa ?? x.numero}`);
+const elLugar = (x) => (x.llevar ? `el pedido de ${x.cliente}` : `la mesa ${x.mesa ?? x.numero}`);
+const cuentaDe = (m) => S.cuentas.find((c) => (m.llevar ? c.id === m.cuenta_id : c.mesa_id === m.id));
 const choques = (plato, excs) => {
   if (!plato) return [];
   const out = new Set();
@@ -592,9 +606,9 @@ const etiquetasExc = (excs) => excs.map((e) => {
   return x ? `<span class="etq ${x.alergia ? 'etq-alergia' : 'etq-aviso'}">${esc(x.t)}</span>` : '';
 }).join('');
 
-function borrador(mesaId) { return (S.borradores[mesaId] ||= { items: [], nota: '' }); }
+function borrador(mesaId) { return (S.borradores[mesaId] ||= { items: [], nota: '', ...(typeof mesaId === 'string' ? { nombre: mesaPorId(mesaId)?.cliente } : {}) }); }
 function guardarBorradores() {
-  for (const k of Object.keys(S.borradores)) { const b = S.borradores[k]; if (!b.items.length && !b.nota) delete S.borradores[k]; }
+  for (const k of Object.keys(S.borradores)) { const b = S.borradores[k]; if (!b.items.length && !b.nota && !b.nuevo) delete S.borradores[k]; }
   guardado.set('borradores', S.borradores);
 }
 const totalBorrador = (b) => b.items.reduce((s, it) => s + (platoPorId(it.plato_id)?.precio || 0) * it.cantidad, 0);
@@ -698,16 +712,14 @@ function ranking(lista, vacio) {
   return `<ol class="ranking ranking-num">${lista.map((x) => `<li><span>${x.texto}</span><b>${clp(x.monto)}</b><span class="riel-barra"><i style="--w:${(x.veces / max) * 100}%"></i></span></li>`).join('')}</ol>`;
 }
 const rankingPlatos = (platos, vacio) => ranking(platos.map((p) => ({ texto: `<b>${p.cantidad}×</b> ${esc(p.nombre)}`, veces: p.cantidad, monto: p.monto })), vacio);
-const rankingMesas = (mesas, vacio) => ranking(mesas.slice(0, 10).map((m) => ({ texto: `<b>Mesa ${m.mesa}</b> ${plural(m.veces, 'vez', 'veces')}`, veces: m.veces, monto: m.monto })), vacio);
+const rankingMesas = (mesas, vacio, llevar) => (llevar?.cuentas ? `${mesas.length ? rankingMesas(mesas, vacio) : ''}<p class="nota-propina">Para llevar: <b>${plural(llevar.cuentas, 'pedido', 'pedidos')}</b> por ${clp(llevar.total)}.</p>` : ranking(mesas.slice(0, 10).map((m) => ({ texto: `<b>Mesa ${m.mesa}</b> ${plural(m.veces, 'vez', 'veces')}`, veces: m.veces, monto: m.monto })), vacio));
 function bloqueMetodos(porMetodo, ventas, propinas = 0, abonos = 0) {
   const total = ventas - abonos;
-  const efe = porMetodo.efectivo || 0;
-  const tar = porMetodo.tarjeta || 0;
-  const pctEfe = total ? Math.round((efe / total) * 100) : 0;
-  return `<div class="metodo-barra" role="img" aria-label="Efectivo ${pctEfe}%, tarjeta ${total ? 100 - pctEfe : 0}%"><i style="width:${pctEfe}%;background:var(--verde)"></i><i style="width:${total ? 100 - pctEfe : 0}%;background:var(--ambar-osc)"></i></div>
+  const partes = [['efectivo', 'var(--verde)'], ['tarjeta', 'var(--ambar-osc)'], ['transferencia', 'var(--tinta-2)']]
+    .map(([k, color]) => ({ t: METODOS[k].t, color, monto: porMetodo[k] || 0, pct: total ? Math.round(((porMetodo[k] || 0) / total) * 100) : 0 }));
+  return `<div class="metodo-barra" role="img" aria-label="${partes.map((p) => `${p.t} ${p.pct}%`).join(', ')}">${partes.map((p) => `<i style="width:${total ? (p.monto / total) * 100 : 0}%;background:${p.color}"></i>`).join('')}</div>
     <div class="metodos-leyenda">
-      <span><i style="background:var(--verde)"></i>Efectivo <b>${clp(efe)}</b> <small>${pctEfe}%</small></span>
-      <span><i style="background:var(--ambar-osc)"></i>Tarjeta <b>${clp(tar)}</b> <small>${total ? 100 - pctEfe : 0}%</small></span>
+      ${partes.map((p) => `<span><i style="background:${p.color}"></i>${p.t} <b>${clp(p.monto)}</b> <small>${p.pct}%</small></span>`).join('')}
     </div>
     ${abonos ? `<p class="nota-propina">Otros <b>${clp(abonos)}</b> ya estaban pagados con abonos de reservas.</p>` : ''}
     ${propinas ? `<p class="nota-propina">Además, <b>${clp(propinas)}</b> en propinas para los mozos (no cuentan como ingreso).</p>` : ''}`;
@@ -736,8 +748,8 @@ function vistaPanel() {
       <div class="tarjeta placa grande"><small>Cobrado hoy</small><strong>${odo('ing-total', r.total, true)}</strong>
         <span>${plural(r.cuentas, 'cuenta cobrada', 'cuentas cobradas')}</span>
         ${variacion(r.total, r.semanaPasada.total, `el ${diaSemana} pasado a esta hora`)}</div>
-      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odo('ing-prom', r.promedio, true)}</strong><span>lo que gasta cada mesa</span></div>
-      <div class="tarjeta placa"><small>Por cobrar ahora</small><strong>${odo('ing-curso', r.enCurso.total, true)}</strong><span>${plural(r.enCurso.mesas, 'mesa abierta', 'mesas abiertas')}</span></div>
+      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odo('ing-prom', r.promedio, true)}</strong><span>lo que se paga por cuenta</span></div>
+      <div class="tarjeta placa"><small>Por cobrar ahora</small><strong>${odo('ing-curso', r.enCurso.total, true)}</strong><span>${plural(r.enCurso.cuentas, 'cuenta abierta', 'cuentas abiertas')}</span></div>
       <div class="tarjeta placa"><small>Propinas de hoy</small><strong>${odo('ing-propinas', r.propinas, true)}</strong><span>aparte de las ventas</span></div>
     </div>
 
@@ -753,17 +765,18 @@ function vistaPanel() {
         <p class="panel-ayuda"><b>${S.datos.mesas.filter((m) => !mesaLibre(m)).length} de ${S.datos.mesas.length}</b> en uso. El monto es lo que lleva cada mesa que aún no paga.</p>
         <div class="mini-mesas">${S.datos.mesas.map((m) => { return `<div class="mini-mesa ${estadoMesa(m)}"><b>${m.numero}</b><small>${m.cuenta_id ? clp(m.total) : m.reserva ? 'Reserva' : 'Libre'}</small></div>`; }).join('')}</div>
         ${LEYENDA}
+        ${r.enCurso.llevar ? `<p class="nota-propina">Además, <b>${plural(r.enCurso.llevar, 'pedido', 'pedidos')} para llevar</b> por ${clp(r.enCurso.totalLlevar)}.</p>` : ''}
       </section>
     </div>
 
     ${encabezado('Detalle de hoy', 'Lo más pedido, las mesas que más se usaron y cómo pagaron.')}
     <div class="rejilla-2">
       <section class="panel placa"><h3>Lo más pedido</h3>${rankingPlatos(r.platosTop, 'Aún no hay ventas cobradas hoy.')}</section>
-      <section class="panel placa"><h3>Mesas más usadas</h3>${rankingMesas(r.mesasTop, 'Aún no se cobra ninguna mesa hoy.')}</section>
+      <section class="panel placa"><h3>Mesas más usadas</h3>${rankingMesas(r.mesasTop, 'Aún no se cobra ninguna mesa hoy.', r.llevar)}</section>
       <section class="panel placa"><h3>Cómo pagaron</h3>${bloqueMetodos(r.porMetodo, r.total, r.propinas, r.abonos)}
         <h3 class="h3-sec">Ventas y propinas por mozo</h3>${tablaMozos(r.porMozo)}</section>
       <section class="panel placa"><h3>Últimos cobros</h3>
-        ${r.pagadas.length ? `<ul class="lista-cobros">${r.pagadas.slice(0, 6).map(filaCobro).join('')}</ul><a class="btn btn-sec btn-ancho" href="#cobros">Ver todos los cobros</a>` : '<p class="subtitulo">Todavía no se cobra ninguna mesa hoy.</p>'}
+        ${r.pagadas.length ? `<ul class="lista-cobros">${r.pagadas.slice(0, 6).map(filaCobro).join('')}</ul><a class="btn btn-sec btn-ancho" href="#cobros">Ver todos los cobros</a>` : '<p class="subtitulo">Todavía no se cobra ninguna cuenta hoy.</p>'}
       </section>
     </div>
     <p class="pie-dueno">¿Quieres ver meses o años anteriores? Entra a <a href="#historial">Ingresos</a>. ¿Cómo trabaja cada uno? Mira <a href="#rendimiento">Rendimiento</a>.</p>
@@ -809,7 +822,7 @@ function vistaHistorial() {
         <span>${plural(r.cuentas, 'cuenta cobrada', 'cuentas cobradas')}</span>
         ${variacion(r.total, r.anterior.total, contra)}</div>
       <div class="tarjeta placa"><small>Promedio por ${unidad}</small><strong>${odo(`hist-unidad-${h.tipo}`, r.promedioPorUnidad, true)}</strong><span>${r.enCurso ? `contando hasta hoy` : `en ${esMes ? 'los días del mes' : 'los 12 meses'}`}</span></div>
-      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odo(`hist-ticket-${h.tipo}`, r.promedio, true)}</strong><span>lo que gasta cada mesa</span></div>
+      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odo(`hist-ticket-${h.tipo}`, r.promedio, true)}</strong><span>lo que se paga por cuenta</span></div>
       <div class="tarjeta placa"><small>Mejor ${unidad}</small><strong class="texto-tarjeta">${mejor ? esc(mayuscula(mejor)) : '—'}</strong><span>${r.mejor ? clp(r.mejor.total) : 'Sin ventas todavía'}</span></div>
     </div>
 
@@ -826,7 +839,7 @@ function vistaHistorial() {
       <section class="panel placa"><h3>Cómo pagaron</h3>${bloqueMetodos(r.porMetodo, r.total, r.propinas, r.abonos)}</section>
       <section class="panel placa"><h3>Ventas y propinas por mozo</h3>${tablaMozos(r.porMozo)}</section>
       <section class="panel placa"><h3>Lo más pedido ${esMes ? 'del mes' : 'del año'}</h3>${rankingPlatos(r.platosTop, `No hay ventas en ${r.nombre}.`)}</section>
-      <section class="panel placa"><h3>Mesas más usadas</h3>${rankingMesas(r.mesasTop, `No hay ventas en ${r.nombre}.`)}</section>
+      <section class="panel placa"><h3>Mesas más usadas</h3>${rankingMesas(r.mesasTop, `No hay ventas en ${r.nombre}.`, r.llevar)}</section>
     </div>
     <div class="acciones-pie">
       <button class="btn btn-sec" type="button" data-accion="hist-csv" ${r.cuentas ? '' : 'disabled'}>Descargar ${esc(nombre)} en Excel (CSV)</button>
@@ -896,16 +909,16 @@ function vistaRendimiento() {
     <details class="placa explica">
       <summary>¿Cómo se calcula el puntaje?</summary>
       <ul>
-        <li><b>Mozos:</b> mitad por lo que vendió y mitad por las mesas que atendió, en cuentas ya cobradas. Se compara con el mejor en cada cosa.</li>
+        <li><b>Mozos:</b> mitad por lo que vendió y mitad por las cuentas que atendió, ya cobradas. Se compara con el mejor en cada cosa.</li>
         <li><b>Caja:</b> según las cuentas que cobró, comparado con quien más cobró.</li>
         <li>El puntaje va de 0 a 100. Solo se compara a personas del mismo cargo.</li>
       </ul>
     </details>
-    ${tablaEquipo({ titulo: 'Mozos', ayuda: 'Ventas, propinas y mesas atendidas.', lista: r.mozos, vacio: `Ningún mozo tomó pedidos ${PERIODOS[r.periodo]}.`,
+    ${tablaEquipo({ titulo: 'Mozos', ayuda: 'Ventas, propinas y cuentas atendidas.', lista: r.mozos, vacio: `Ningún mozo tomó pedidos ${PERIODOS[r.periodo]}.`,
       columnas: [
         { titulo: 'Vendió', valor: (x) => x.ventas, formato: clp },
         { titulo: 'Propinas', valor: (x) => x.propinas, formato: clp },
-        { titulo: 'Mesas', valor: (x) => x.mesas, formato: String },
+        { titulo: 'Cuentas', valor: (x) => x.mesas, formato: String },
         { titulo: 'Ticket promedio', valor: (x) => x.ticket || null, formato: clp },
       ] })}
     ${tablaEquipo({ titulo: 'Caja', ayuda: 'Cuentas cobradas y monto total.', lista: r.caja, vacio: `No se cobró ninguna cuenta ${PERIODOS[r.periodo]}.`,
@@ -914,6 +927,7 @@ function vistaRendimiento() {
         { titulo: 'Monto', valor: (x) => x.monto, formato: clp },
         { titulo: 'Efectivo', valor: (x) => x.efectivo, formato: String },
         { titulo: 'Tarjeta', valor: (x) => x.tarjeta, formato: String },
+        { titulo: 'Transferencia', valor: (x) => x.transferencia, formato: String },
       ] })}
   </div>`;
 }
@@ -1266,6 +1280,24 @@ function vistaMozo() {
   return vistaMesa(mesa);
 }
 
+// pedidos para llevar abiertos. En caja solo los que faltan por anotar: los demás ya están en "Por cobrar"
+function bloqueLlevar() {
+  const enCaja = S.vista === 'caja';
+  const claves = [...new Set([...(enCaja ? [] : S.cuentas.filter((c) => c.llevar).map((c) => `c${c.id}`)),
+    ...Object.keys(S.borradores).filter((k) => /^[cn]/.test(k) && (!enCaja || cantBorrador(S.borradores[k])))])];
+  const pedidos = claves.map(mesaPorId).filter(Boolean);
+  return `<section class="llevar">
+    <div class="llevar-cab"><h2>Para llevar</h2><button class="btn btn-sec" data-accion="nuevo-llevar">+ Nuevo pedido</button></div>
+    ${pedidos.length ? `<div class="mesas">${pedidos.map((m) => {
+      const porAnotar = cantBorrador(S.borradores[m.id] || { items: [] });
+      return `<button class="mesa ${estadoMesa(m)} ${porAnotar ? 'por-anotar' : ''}" data-accion="abrir-llevar" data-clave="${esc(m.id)}">
+        <span class="mesa-cliente">${esc(m.cliente)}</span>
+        <span class="mesa-situacion">${porAnotar ? `Por anotar: ${porAnotar}` : m.confirmada_en ? 'Pagando en caja' : m.cuenta_id ? 'Anotado' : 'Sin platos'}</span>
+        <span class="mesa-info">${m.cuenta_id ? clp(m.total) : ''}</span>
+      </button>`;
+    }).join('')}</div>` : ''}
+  </section>`;
+}
 function vistaMesas() {
   const mias = S.datos.mesas.filter((m) => m.mozo_id === yo().id);
   const propias = !esDueno() && mias.length > 0;
@@ -1275,6 +1307,7 @@ function vistaMesas() {
   return `
     <div class="barra-vista"><div>${titulo(propias && !S.verTodas ? 'Mis mesas' : 'Mesas')}<div class="subtitulo">${ayuda}</div></div>
       ${propias ? segmentos('ver-mesas', S.verTodas ? 'todas' : 'mias', [['mias', `Mis mesas (${mias.length})`], ['todas', 'Todas']], 'Mesas que se muestran') : ''}</div>
+    ${bloqueLlevar()}
     ${mesas.length ? `<div class="mesas">${mesas.map((m) => {
       const b = S.borradores[m.id];
       const porAnotar = b ? cantBorrador(b) : 0;
@@ -1297,13 +1330,15 @@ function vistaMesa(mesa) {
   const cant = cantBorrador(b);
   const nueva = S.lineaNueva;
   S.lineaNueva = null;
+  const enCaja = S.vista === 'caja';
+  const nombre = esc(lugar(mesa));
 
   return `
   <div class="mesa-vista">
     <section>
       <div class="mesa-cab">
-        <button class="btn btn-sec" data-accion="volver">← Mesas</button>
-        <h1>Mesa ${mesa.numero}</h1>
+        <button class="btn btn-sec" data-accion="volver">← ${enCaja ? 'Caja' : 'Mesas'}</button>
+        <h1>${nombre}</h1>
       </div>
       ${avisoReservaMesa(mesa)}
       ${resumenCuentaMesa(mesa)}
@@ -1314,7 +1349,7 @@ function vistaMesa(mesa) {
     </section>
 
     <aside class="boleto-col ${S.hojaAbierta ? 'abierta' : ''}" aria-label="Pedido de la mesa">
-      <div class="cerrar-hoja"><b>Pedido · Mesa ${mesa.numero}</b><button class="cerrar" data-accion="cerrar-hoja" aria-label="Cerrar">×</button></div>
+      <div class="cerrar-hoja"><b>${mesa.llevar ? nombre : `Pedido · ${nombre}`}</b><button class="cerrar" data-accion="cerrar-hoja" aria-label="Cerrar">×</button></div>
       <div class="boleto" id="boleto-papel">
         <h2 class="boleto-titulo">${mesa.cuenta_id ? 'Otro pedido' : 'Pedido'}</h2>
         ${b.items.length ? `<ul class="lineas">${b.items.map((it, i) => lineaBorrador(it, i, i === nueva)).join('')}</ul>
@@ -1322,8 +1357,8 @@ function vistaMesa(mesa) {
           <textarea id="nota-boleto" data-campo="nota-boleto" rows="2" maxlength="200" placeholder="Ej.: traer todo junto">${esc(b.nota)}</textarea>
         </label>
         <div class="boleto-total"><span>Total</span><strong>${odo(`boleto-${mesa.id}`, total)}</strong></div>
-        <p class="subtitulo nota-borrador">Queda guardado en este equipo. Anótalo cuando lo entregues.</p>
-        <button class="btn btn-principal btn-ancho" data-accion="anotar">Ya lo entregué: anotar</button>`
+        <p class="subtitulo nota-borrador">${mesa.llevar ? 'Queda guardado en este equipo hasta que lo anotes.' : 'Queda guardado en este equipo. Anótalo cuando lo entregues.'}</p>
+        <button class="btn btn-principal btn-ancho" data-accion="anotar">${enCaja ? 'Anotar y cobrar' : mesa.llevar ? 'Anotar el pedido' : 'Ya lo entregué: anotar'}</button>`
           : '<p class="subtitulo">Lo que elijas de la carta aparecerá aquí.</p>'}
       </div>
     </aside>
@@ -1431,7 +1466,7 @@ function pintarCuenta() {
   const diez = diezPorCiento(c.total);
   const p = propinaCuenta();
   abrirModal(`
-    <div class="modal-cab"><h2>Cuenta · Mesa ${c.mesa}</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
+    <div class="modal-cab"><h2>${c.llevar ? esc(lugar(c)) : `Cuenta · Mesa ${c.mesa}`}</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
     <div class="modal-cuerpo">
       ${platosDeCuenta(c)}
       <div class="cuenta-fila"><span>Total de la cuenta</span><b>${clp(c.total)}</b></div>
@@ -1452,7 +1487,7 @@ function pintarCuenta() {
 }
 // lo que ya se entregó a la mesa, separado por cada vez que pidieron. "Otro" repite un plato en el pedido nuevo
 function resumenCuentaMesa(mesa) {
-  const cuenta = S.cuentas.find((c) => c.mesa_id === mesa.id);
+  const cuenta = cuentaDe(mesa);
   if (!cuenta || !cuenta.pedidos.length) return '';
   const linea = (p, it) => `<li>
       <span><b>${it.cantidad}×</b> ${esc(it.nombre)}${it.excepciones.length || it.nota ? `<small>${[...it.excepciones.map((e) => EXCEPCIONES[e]?.t), it.nota].filter(Boolean).map(esc).join(', ')}</small>` : ''}</span>
@@ -1463,7 +1498,7 @@ function resumenCuentaMesa(mesa) {
     <div class="ya-cab"><h2>Ya en la cuenta</h2><strong>${clp(cuenta.total)}</strong></div>
     ${cuenta.pedidos.map((p, n) => `<h3 class="ya-vez">${n ? 'Después pidieron' : 'Primer pedido'} <small>${hora(p.creado_en)}${p.mozo ? ` · ${esc(p.mozo)}` : ''}${p.nota ? ` · ${esc(p.nota)}` : ''}</small></h3>
     <ul class="ya-lista">${p.items.map((it) => linea(p, it)).join('')}</ul>`).join('')}
-    ${mesa.confirmada_en ? `<div class="ya-caja"><span>La cuenta está en caja. Si piden algo más, vuelve a ti para confirmarla.</span><button class="btn btn-sec" data-accion="reabrir-cuenta" data-id="${cuenta.id}">Corregir</button></div>`
+    ${S.vista === 'caja' ? '' : mesa.confirmada_en ? `<div class="ya-caja"><span>La cuenta está en caja. Si piden algo más, vuelve a ti para confirmarla.</span><button class="btn btn-sec" data-accion="reabrir-cuenta" data-id="${cuenta.id}">Corregir</button></div>`
       : `<button class="btn btn-principal btn-ancho" data-accion="ver-cuenta" data-id="${cuenta.id}">Pedir la cuenta</button>`}
   </section>`;
 }
@@ -1585,18 +1620,29 @@ function sumarPlato(platoId, boton) {
   if (!reducido()) volarAlBoleto(r, 1, platoPorId(platoId)?.nombre || '', () => {});
 }
 
+function abrirLlevar(clave) {
+  S.mesaSel = clave; S.buscar = ''; S.hojaAbierta = false; S.animarTitulo = true;
+  render();
+  window.scrollTo({ top: 0 });
+}
 // se anota al final, cuando todo está en la mesa: recién ahí entra a la cuenta
 async function anotarPedido(boton) {
   const mesaId = S.mesaSel;
   const b = borrador(mesaId);
   if (b.items.some((it) => !platoPorId(it.plato_id))) { toast('Hay un plato que ya no está en la carta. Quítalo primero.', 'error'); return; }
+  const mesa = mesaPorId(mesaId);
+  const enCaja = S.vista === 'caja';
+  if (!mesa) { S.mesaSel = null; render(); return; }
   const que = b.items.map((it) => `${it.cantidad}× ${platoPorId(it.plato_id).nombre}`).join('\n');
-  if (!(await confirmar(`¿Ya entregaste todo? · Mesa ${mesaPorId(mesaId)?.numero ?? ''}`, que, 'Sí, anotar en la cuenta'))) return;
+  if (!enCaja && !(await confirmar(mesa.llevar ? `¿Anotar el pedido de ${mesa.cliente}?` : `¿Ya entregaste todo? · ${lugar(mesa)}`, que, 'Sí, anotar en la cuenta'))) return;
   boton.disabled = true;
-  const r = await hacer(() => api('POST', '/api/pedidos', { mesa_id: mesaId, nota: b.nota, items: b.items }), 'Anotado en la cuenta');
+  const r = await hacer(() => api('POST', '/api/pedidos', { ...(!mesa.llevar ? { mesa_id: mesaId } : mesa.cuenta_id ? { cuenta_id: mesa.cuenta_id } : { llevar: mesa.cliente }), caja: enCaja, nota: b.nota, items: b.items }), 'Anotado en la cuenta');
   if (!r) { if (boton.isConnected) boton.disabled = false; return; }
   delete S.borradores[mesaId];
   guardarBorradores();
+  if (mesa.llevar && !S.cuentas.some((c) => c.id === r.cuenta)) await refrescar(); // venía en camino una lista anterior al pedido
+  if (mesa.llevar) S.mesaSel = enCaja ? null : `c${r.cuenta}`;
+  if (enCaja) S.cajaSel = r.cuenta;
   S.hojaAbierta = false;
   render();
   window.scrollTo({ top: 0 });
@@ -1606,6 +1652,11 @@ async function anotarPedido(boton) {
    CAJA
    ========================================================= */
 function vistaCaja() {
+  if (typeof S.mesaSel === 'string') {
+    const pedido = mesaPorId(S.mesaSel);
+    if (pedido) return vistaMesa(pedido);
+    S.mesaSel = null;
+  }
   // solo lo que el mozo ya confirmó con el cliente
   const cuentas = S.cuentas.filter((c) => c.confirmada_en).sort((a, b) => a.confirmada_en - b.confirmada_en);
   const comiendo = S.cuentas.length - cuentas.length;
@@ -1614,15 +1665,16 @@ function vistaCaja() {
   const clave = sel ? `${sel.id}:${sel.confirmada_en}:${sel.propina}` : '';
   if (S.propinaDe !== clave) { S.propinaDe = clave; S.propina = sel?.propina ? String(sel.propina) : ''; S.recibido = ''; S.posAparte = false; }
   return `${bloqueAvisos()}
-  <div class="barra-vista"><div>${titulo('Caja')}<div class="subtitulo">${comiendo ? `${plural(comiendo, 'mesa sigue', 'mesas siguen')} atendiéndose. Aparecen aquí cuando el mozo manda la cuenta` : 'Aquí aparecen las mesas que ya pidieron la cuenta'}</div></div></div>
+  <div class="barra-vista"><div>${titulo('Caja')}<div class="subtitulo">${comiendo ? `${plural(comiendo, 'cuenta sigue abierta', 'cuentas siguen abiertas')} con los mozos. Aparecen aquí cuando la mandan a caja` : 'Aquí aparecen las cuentas que los mozos mandan a caja'}</div></div></div>
   ${alertasPago(S.ventas?.alertas)}
   <div class="caja">
     <section>
+      ${bloqueLlevar()}
       <h2>Por cobrar</h2>
       ${cuentas.length ? `<div class="lista-cuentas">${cuentas.map((c) => `
         <button class="cuenta-btn" aria-pressed="${c.id === S.cajaSel}" data-accion="sel-cuenta" data-id="${c.id}">
-          <span class="cuenta-mesa">${c.mesa}</span>
-          <span class="cuenta-info">${esc(nombreMozo(c.mozo_id))}${c.tarjeta?.activo ? '<br><b>Pagando con tarjeta</b>' : ''}</span>
+          ${c.llevar ? `<span class="cuenta-mesa cuenta-llevar">${icono('llevar')}</span>` : `<span class="cuenta-mesa">${c.mesa}</span>`}
+          <span class="cuenta-info">${c.llevar ? `<b>${esc(c.cliente)}</b><br>Para llevar${c.mozo_id ? ' · ' : ''}` : ''}${c.llevar && !c.mozo_id ? '' : esc(nombreMozo(c.mozo_id))}${c.tarjeta?.activo ? '<br><b>Pagando con tarjeta</b>' : ''}</span>
           <span class="cuenta-total">${odo(`cuenta-${c.id}`, Math.max(0, aPagarDe(c, c.propina)))}</span>
         </button>`).join('')}</div>` : '<div class="vacio"><b>Nada por cobrar</b>Cuando un mozo mande una cuenta, aparecerá aquí.</div>'}
     </section>
@@ -1663,19 +1715,19 @@ function pedirQuitar(cuentaId, platoId, precio, pedidoId) {
   if (!it) return;
   const boton = (texto, motivo) => `<button class="btn btn-sec" data-accion="confirmar-quitar" data-id="${c.id}" ${pedidoId ? `data-pedido="${pedidoId}"` : ''} data-plato="${platoId}" data-precio="${precio}" data-total="${c.total}" data-motivo="${motivo}">${texto}</button>`;
   abrirModal(`<div class="modal-cab"><h2>Eliminar 1 ${esc(it.nombre)}</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
-    <div class="modal-cuerpo"><p class="quitar-monto">${c.total - precio > 0 ? `La cuenta de la mesa ${c.mesa} baja de ${clp(c.total)} a <b>${clp(c.total - precio)}</b>.` : `Es lo único de la mesa ${c.mesa}: queda libre, sin nada que cobrar.`}</p>
+    <div class="modal-cuerpo"><p class="quitar-monto">${c.total - precio > 0 ? `${c.llevar ? `El pedido de ${esc(c.cliente)}` : `La cuenta de la mesa ${c.mesa}`} baja de ${clp(c.total)} a <b>${clp(c.total - precio)}</b>.` : c.llevar ? `Es lo único que pidió ${esc(c.cliente)}: no queda nada que cobrar.` : `Es lo único de la mesa ${c.mesa}: queda libre, sin nada que cobrar.`}</p>
       <div class="grupo-titulo">¿Por qué se elimina?</div>
       <div class="motivos">${Object.entries(MOTIVOS_QUITAR).map(([k, t]) => boton(t, k)).join('')}</div>
       <p class="subtitulo">Queda registrado con tu nombre y el dueño puede verlo.</p></div>
     <div class="modal-pie"><button class="btn btn-sec" data-accion="cerrar-modal">No eliminar nada</button></div>`);
 }
-const listaQuitados = (lista, conMesa) => `<ul class="mov-lista">${lista.map((q) => `<li><span>${conMesa ? `Mesa ${q.mesa} · ` : ''}${esc(q.nombre)}<small>${MOTIVOS_QUITAR[q.motivo] || ''} · ${esc(q.quien || '')} · ${hora(q.creado_en)}</small></span><b>−${clp(q.precio)}</b></li>`).join('')}</ul>`;
+const listaQuitados = (lista, conMesa) => `<ul class="mov-lista">${lista.map((q) => `<li><span>${conMesa ? `${esc(lugar(q))} · ` : ''}${esc(q.nombre)}<small>${MOTIVOS_QUITAR[q.motivo] || ''} · ${esc(q.quien || '')} · ${hora(q.creado_en)}</small></span><b>−${clp(q.precio)}</b></li>`).join('')}</ul>`;
 async function cobrarAqui(c, metodo, propina, recibido = null) {
   const r = await hacer(() => api('POST', `/api/cuentas/${c.id}/cobrar`, { metodo, total: c.total, propina, recibido, abono: c.abono }));
   if (!r) return;
   const vuelto = recibido != null ? recibido - r.aPagar : 0;
-  if (metodo === 'abono') toast(`Mesa ${c.mesa} cerrada con su abono${r.aPagar < 0 ? `. Devuelve ${clp(-r.aPagar)} en efectivo` : ''}`, 'ok', 9000);
-  else toast(`Mesa ${c.mesa} cobrada: ${clp(r.aPagar)}${vuelto > 0 ? ` · vuelto ${clp(vuelto)}` : ''}`, 'ok', 6000);
+  if (metodo === 'abono') toast(`${lugar(c)}: cerrada con su abono${r.aPagar < 0 ? `. Devuelve ${clp(-r.aPagar)} en efectivo` : ''}`, 'ok', 9000);
+  else toast(`${lugar(c)}: cobrado ${clp(r.aPagar)}${vuelto > 0 ? ` · vuelto ${clp(vuelto)}` : ''}`, 'ok', 6000);
   S.cajaSel = null; S.propinaDe = ''; render(); // la mesa siguiente carga su propia propina
 }
 function pagoCambio(d) {
@@ -1733,7 +1785,7 @@ function pagoEnCurso(c, aparte = false) {
   return `<div class="pago placa pago-curso" role="status">
     <h3>${revisar ? 'Mira la máquina' : paso}</h3>
     <strong class="pago-monto">${clp(p.monto)}</strong>
-    <p>${esc(c.quien || `Mesa ${c.mesa}`)}${p.propina ? ` · incluye ${clp(p.propina)} de propina` : ''}</p>
+    <p>${esc(c.quien || lugar(c))}${p.propina ? ` · incluye ${clp(p.propina)} de propina` : ''}</p>
     ${revisar ? `
       <div class="mensaje error"><b>${p.sinContacto ? 'Mercado Pago no responde.' : p.detalle === 'monto_distinto' ? 'El monto pagado no coincide.' : 'Mercado Pago no pudo confirmar el resultado.'}</b>
         Revisa en la máquina o en la app de Mercado Pago si el pago de ${clp(p.monto)} salió aprobado. Confirma solo si lo ves aprobado.</div>
@@ -1759,6 +1811,7 @@ function resumenAPagar(c) {
 }
 const textoEfectivo = (c) => `Cobrar en efectivo ${clp(aPagarDe(c))}`;
 const textoTarjeta = (c) => `Cobrar con tarjeta ${clp(aPagarDe(c))}`;
+const textoTransferencia = (c) => `Cobrar transferencia ${clp(aPagarDe(c))}`;
 const cubierta = (c) => c.abono > 0 && aPagarDe(c) <= 0; // el abono alcanza para todo
 const textoCubierta = (c) => (aPagarDe(c) < 0 ? `Devolver ${clp(-aPagarDe(c))} y cerrar` : 'Cerrar la cuenta');
 const propinaExcesiva = (c) => propinaActual() > c.total;
@@ -1787,6 +1840,8 @@ function actualizarPago() {
   if (efe) { efe.disabled = !puedeEfectivo(c); efe.textContent = textoEfectivo(c); }
   const tar = $('#btn-tarjeta');
   if (tar) { tar.disabled = !puedeTarjeta(c); tar.textContent = textoTarjeta(c); }
+  const tra = $('#btn-transferencia');
+  if (tra) { tra.disabled = !puedeTarjeta(c); tra.textContent = textoTransferencia(c); }
 }
 
 function detalleCaja(c) {
@@ -1797,15 +1852,16 @@ function detalleCaja(c) {
   const mozos = S.ventas?.mozos || [];
   return `
     <div class="pago placa">
-      <div class="caja-cab"><h3>Mesa ${c.mesa}</h3>
+      <div class="caja-cab"><h3>${esc(lugar(c))}</h3>
         <label class="caja-mozo">Atendió <select data-cuenta-mozo="${c.id}">${opcionesMozo(mozos, c.mozo_id)}</select></label></div>
-      <details class="caja-mas caja-platos" data-mas="platos" ${S.platosCerrados ? '' : 'open'}><summary>Platos de la cuenta</summary>${platosDeCuenta(c, true)}</details>
+      <details class="caja-mas caja-platos" data-mas="platos" ${S.platosCerrados ? '' : 'open'}><summary>Platos de la cuenta</summary>${platosDeCuenta(c, true)}${c.llevar ? `<button class="btn btn-sec" data-accion="abrir-llevar" data-clave="c${c.id}">+ Agregar algo más</button>` : ''}</details>
       <div class="a-pagar" id="a-pagar">${resumenAPagar(c)}</div>
       ${fallido ? `<div class="mensaje error" role="status"><b>${esc(motivoTarjeta(fallido))}.</b> No se cobraron los ${clp(fallido.monto)}. Intenta de nuevo o usa otro método.</div>` : ''}
       ${cubierta(c) ? `<p class="aviso-suave">${aPagar < 0 ? `El abono de la reserva es mayor que la cuenta: devuélvele <b>${clp(-aPagar)}</b> en efectivo.` : 'El abono de la reserva cubre toda la cuenta.'}</p>
       <button class="btn btn-verde btn-cobrar" id="btn-cubierta" data-accion="cobrar-cubierta" data-id="${c.id}" ${propinaExcesiva(c) ? 'disabled' : ''}>${textoCubierta(c)}</button>` : `
       <button class="btn btn-principal btn-cobrar" data-accion="cobrar-tarjeta" data-id="${c.id}" id="btn-tarjeta" ${puedeTarjeta(c) ? '' : 'disabled'}>${textoTarjeta(c)}</button>
       ${conMaquina() ? '' : `<p class="subtitulo">${S.ventas?.maquina ? 'Usando otro terminal' : 'Falta elegir la máquina de Mercado Pago'}: cobra en otro terminal y toca el botón cuando salga aprobado.${!S.ventas?.maquina && esDueno() ? ' <a href="#pagos">Conectarla ahora</a>.' : !S.ventas?.maquina ? ' El dueño la conecta en Local → Pagos.' : ''}</p>`}
+      <button class="btn btn-sec btn-cobrar" data-accion="cobrar-transferencia" data-id="${c.id}" id="btn-transferencia" ${puedeTarjeta(c) ? '' : 'disabled'}>${textoTransferencia(c)}</button>
       <div class="separa-pago"><span>o en efectivo</span></div>
       <label class="campo">Con cuánto paga
         <input id="recibido" class="entrada" data-campo="recibido" type="number" inputmode="numeric" min="0" step="100" placeholder="${aPagar}" value="${esc(S.recibido)}">
@@ -1831,7 +1887,7 @@ function vueltoHtml(total) {
 
 function tablaMozos(lista) {
   if (!lista?.length) return '<p class="subtitulo">Aún no hay cuentas cobradas.</p>';
-  return `<ul class="mov-lista mozos-dia">${lista.map((m) => `<li><span>${esc(m.nombre)}<small>${plural(m.mesas, 'mesa', 'mesas')} · propinas ${clp(m.propinas)}</small></span><b>${clp(m.ventas)}</b></li>`).join('')}</ul>`;
+  return `<ul class="mov-lista mozos-dia">${lista.map((m) => `<li><span>${esc(m.nombre)}<small>${plural(m.mesas, 'cuenta', 'cuentas')} · propinas ${clp(m.propinas)}</small></span><b>${clp(m.ventas)}</b></li>`).join('')}</ul>`;
 }
 function resumenVentas() {
   const v = S.ventas;
@@ -1849,7 +1905,7 @@ function resumenVentas() {
       ${v.reservas.lista.length || v.reservas.devueltos.length ? `<h3 class="ventas-mozos">Abonos de reservas de hoy</h3>${movimientosReservas(v.reservas)}` : ''}
       <div class="fondo-caja"><div><span>Fondo de propinas</span><b>${odo('fondo-caja', v.fondo)}</b></div>
         <button class="btn btn-sec" data-accion="propina-suelta">Agregar propina</button></div>
-      ${v.pagadas.length ? `<ul class="ventas-lista">${v.pagadas.map((c) => `<li><span>${hora(c.pagada_en)} · Mesa ${c.mesa} · ${esc(medioPago(c))}${c.propina ? `<small>+ ${clp(c.propina)} de propina</small>` : ''}</span><b>${clp(c.total)}</b></li>`).join('')}</ul>` : ''}
+      ${v.pagadas.length ? `<ul class="ventas-lista">${v.pagadas.map((c) => `<li><span>${hora(c.pagada_en)} · ${esc(lugar(c))} · ${esc(medioPago(c))}${c.propina ? `<small>+ ${clp(c.propina)} de propina</small>` : ''}</span><b>${clp(c.total)}</b></li>`).join('')}</ul>` : ''}
     </details>
   </aside>`;
 }
@@ -2055,9 +2111,9 @@ function movimientosReservas(r) {
    ========================================================= */
 const fechaIso = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const moverDia = (iso, n) => { const [a, m, d] = iso.split('-').map(Number); return fechaIso(new Date(a, m - 1, d + n)); };
-const medioPago = (c) => (c.metodo_pago === 'tarjeta' ? nombreTarjeta(c) : c.metodo_pago ? 'Efectivo' : 'Abono de reserva');
-const filaCobro = (c) => `<li><button data-accion="ver-cobro" data-id="${c.id}" aria-label="Ver el cobro de la mesa ${c.mesa}, ${clp(c.total + c.propina)}">
-  <span><b>Mesa ${c.mesa}</b><small>${hora(c.pagada_en)} · ${esc(medioPago(c))}${c.mozo ? ` · ${esc(c.mozo)}` : ''}</small></span><strong>${clp(c.total + c.propina)}</strong></button></li>`;
+const medioPago = (c) => (c.metodo_pago === 'tarjeta' ? nombreTarjeta(c) : METODOS[c.metodo_pago]?.t || 'Abono de reserva');
+const filaCobro = (c) => `<li><button data-accion="ver-cobro" data-id="${c.id}" aria-label="Ver el cobro: ${esc(lugar(c))}, ${clp(c.total + c.propina)}">
+  <span><b>${esc(lugar(c))}</b><small>${hora(c.pagada_en)} · ${esc(medioPago(c))}${c.mozo ? ` · ${esc(c.mozo)}` : ''}</small></span><strong>${clp(c.total + c.propina)}</strong></button></li>`;
 function vistaCobros() {
   const hoy = fechaIso(ahora());
   const dia = S.diaCobros || hoy;
@@ -2074,9 +2130,9 @@ function vistaCobros() {
       <div class="tarjeta placa"><small>Propinas</small><strong>${clp(r.propinas)}</strong><span>aparte de las ventas</span></div>
     </div>
     <section class="panel placa">
-      ${segmentos('filtro-cobros', S.filtroCobros, [['todos', 'Todos'], ['efectivo', 'Efectivo'], ['tarjeta', 'Tarjeta']], 'Medio de pago')}
+      ${segmentos('filtro-cobros', S.filtroCobros, [['todos', 'Todos'], ['efectivo', 'Efectivo'], ['tarjeta', 'Tarjeta'], ['transferencia', 'Transferencia']], 'Medio de pago')}
       ${lista.length ? `<ul class="lista-cobros">${lista.map(filaCobro).join('')}</ul><p class="subtitulo">Cada monto es lo que pagó el cliente, con la propina incluida${r.abonos ? ' y el abono de su reserva' : ''}.</p>`
-        : `<p class="subtitulo sin-cobros">${r.cuentas ? 'No hay cobros con ese medio de pago.' : 'No se cobró ninguna mesa este día.'}</p>`}
+        : `<p class="subtitulo sin-cobros">${r.cuentas ? 'No hay cobros con ese medio de pago.' : 'No se cobró ninguna cuenta este día.'}</p>`}
     </section>
     ${r.reservas.lista.length || r.reservas.devueltos.length ? `<section class="panel placa"><h3>Abonos de reservas</h3><p class="panel-ayuda">Dinero que entró o se devolvió este día. Cuenta como venta cuando el cliente viene y se cobra su mesa.</p>${movimientosReservas(r.reservas)}</section>` : ''}
     ${r.quitados.length ? `<section class="panel placa"><h3>Platos eliminados</h3><p class="panel-ayuda">${plural(r.quitados.length, 'plato', 'platos')} por ${clp(r.quitados.reduce((t, q) => t + q.precio, 0))}, que no se cobraron.</p>${listaQuitados(r.quitados, true)}</section>` : ''}`}
@@ -2095,7 +2151,7 @@ async function verCobro(id) {
   const datos = [
     ['Fecha', `${new Date(c.pagada_en).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })}, ${hora(c.pagada_en)}`],
     ['Atendió', esc(c.mozo || 'Sin mozo')], ['Cobró', esc(c.cajero || 'Sin registro')],
-    ['En la mesa', `desde las ${hora(c.abierta_en)}`],
+    [c.llevar ? 'Pedido' : 'En la mesa', `${c.llevar ? 'a' : 'desde'} las ${hora(c.abierta_en)}`],
     ['Medio de pago', esc(medioPago({ ...c, ...(t || {}) }))],
     ...(c.metodo_pago === 'tarjeta' && !t ? [['Terminal', 'Otro terminal, confirmado a mano']] : []),
     ...(t?.marca ? [['Marca', esc(t.marca)]] : []), ...(t?.cuotas > 1 ? [['Cuotas', t.cuotas]] : []),
@@ -2104,7 +2160,7 @@ async function verCobro(id) {
   ];
   const notas = c.pedidos.flatMap((p) => [...(p.nota ? [esc(p.nota)] : []), ...p.items.filter((i) => i.nota || i.excepciones.length)
     .map((i) => `${esc(i.nombre)}: ${[...i.excepciones.map((e) => esc(EXCEPCIONES[e]?.t || e)), ...(i.nota ? [esc(i.nota)] : [])].join(', ')}`)]);
-  abrirModal(`<div class="modal-cab"><h2>Mesa ${c.mesa}</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
+  abrirModal(`<div class="modal-cab"><h2>${esc(lugar(c))}</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
     <div class="modal-cuerpo">
       <div class="a-pagar cobro-total"><span>Pagó</span><strong>${clp(c.total + c.propina)}</strong></div>
       ${platosDeCuenta(c)}
@@ -2161,7 +2217,7 @@ function vistaPropinas() {
       <section class="panel placa">
         <h3>Propinas recibidas</h3>
         ${p.movimientos.length ? `<ul class="mov-lista">${p.movimientos.map((x) => `<li>
-          <span>${x.suelta ? 'Agregada por caja' : `Mesa ${x.mesa} · ${METODOS[x.metodo]?.t || 'Abono de reserva'}`}<small>${fechaHora(x.en)}${x.cajero ? ` · ${esc(x.cajero)}` : ''}</small></span>
+          <span>${x.suelta ? 'Agregada por caja' : `${esc(lugar(x))} · ${METODOS[x.metodo]?.t || 'Abono de reserva'}`}<small>${fechaHora(x.en)}${x.cajero ? ` · ${esc(x.cajero)}` : ''}</small></span>
           <b>${clp(x.monto)}</b>${x.suelta ? `<button class="btn-texto" data-accion="quitar-suelta" data-id="${x.id}" data-monto="${x.monto}">Quitar</button>` : ''}</li>`).join('')}</ul>`
           : '<p class="subtitulo">Aún no se registran propinas.</p>'}
       </section>
@@ -2238,7 +2294,7 @@ function vistaPagos() {
     </div>
     ${encabezado('Últimos cobros con tarjeta', 'Todos los intentos enviados a la máquina, también los que no se aprobaron.')}
     <section class="panel placa">${p.ultimos.length ? `<div class="tabla-scroll"><table class="tabla-pagos"><thead><tr><th>Fecha</th><th>Mesa</th><th>Resultado</th><th>Tarjeta</th><th class="n">Propina</th><th class="n">Cobrado</th></tr></thead>
-      <tbody>${p.ultimos.map((x) => `<tr><td>${fechaHora(x.creado_en)}</td><td>${x.mesa ?? 'Reserva'}</td><td class="res-${x.estado}">${ESTADO_PAGO[x.estado] || x.estado}${x.manual ? ' <small>(a mano)</small>' : ''}</td>
+      <tbody>${p.ultimos.map((x) => `<tr><td>${fechaHora(x.creado_en)}</td><td>${x.llevar ? 'Para llevar' : x.mesa ?? 'Reserva'}</td><td class="res-${x.estado}">${ESTADO_PAGO[x.estado] || x.estado}${x.manual ? ' <small>(a mano)</small>' : ''}</td>
         <td>${x.tipo ? esc(nombreTarjeta(x)) : '—'}</td><td class="n">${clp(x.propina)}</td><td class="n">${clp(x.monto)}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="subtitulo">Aún no se envían cobros a la máquina.</p>'}</section>
   </div>`;
@@ -2322,7 +2378,18 @@ document.addEventListener('click', async (e) => {
     // mozo
     case 'borrar-busqueda': S.buscar = ''; render(); $('#buscar-plato')?.focus(); break;
     case 'abrir-mesa': S.mesaSel = id; S.buscar = ''; S.hojaAbierta = false; S.animarTitulo = true; render(); window.scrollTo({ top: 0 }); break;
-    case 'volver': S.mesaSel = null; S.hojaAbierta = false; S.animarTitulo = true; render(); break;
+    case 'nuevo-llevar':
+      abrirModal(`<form id="form-llevar" autocomplete="off">
+        <div class="modal-cab"><h2>Pedido para llevar</h2></div>
+        <div class="modal-cuerpo"><label class="campo">¿A nombre de quién?<input name="nombre" maxlength="40" required autofocus>
+          <small class="campo-ayuda">Para llamarlo cuando su pedido esté listo.</small></label></div>
+        <div class="modal-pie"><button class="btn btn-sec" type="button" data-accion="cerrar-modal">Volver</button><button class="btn btn-principal" type="submit">Elegir platos</button></div>
+      </form>`);
+      break;
+    case 'abrir-llevar': abrirLlevar(el.dataset.clave); break;
+    case 'volver':
+      if (S.borradores[S.mesaSel]?.nuevo && !S.borradores[S.mesaSel].items.length) { delete S.borradores[S.mesaSel]; guardarBorradores(); }
+      S.mesaSel = null; S.hojaAbierta = false; S.animarTitulo = true; render(); break;
     case 'cat': if (S.catSel !== id) S.cambioCat = true; S.catSel = id; render(); break;
     case 'elegir-plato': abrirPlato(id); break;
     case 'abrir-hoja': S.hojaAbierta = true; render(); break;
@@ -2350,7 +2417,7 @@ document.addEventListener('click', async (e) => {
     case 'otro-plato': {
       // si antes hubo una alergia o nota, se abre el plato para no pasarla por alto
       if (!el.dataset.revisar) { sumarPlato(id, el); break; }
-      const antes = S.cuentas.find((c) => c.mesa_id === S.mesaSel)?.pedidos.flatMap((p) => p.items).filter((it) => it.plato_id === id).pop();
+      const antes = cuentaDe(mesaPorId(S.mesaSel))?.pedidos.flatMap((p) => p.items).filter((it) => it.plato_id === id).pop();
       abrirPlato(id);
       S.modalPlato.excepciones = [...(antes?.excepciones || [])];
       S.modalPlato.nota = antes?.nota || '';
@@ -2365,7 +2432,7 @@ document.addEventListener('click', async (e) => {
     case 'ver-cuenta': {
       const c = S.cuentas.find((x) => x.id === id);
       if (!c) break;
-      S.modalCuenta = { id, propina: diezPorCiento(c.total), mozo: S.datos.mozos.some((m) => m.id === c.mozo_id) ? c.mozo_id : null };
+      S.modalCuenta = { id, propina: c.llevar ? 0 : diezPorCiento(c.total), mozo: S.datos.mozos.some((m) => m.id === c.mozo_id) ? c.mozo_id : null };
       pintarCuenta();
       break;
     }
@@ -2376,7 +2443,7 @@ document.addEventListener('click', async (e) => {
       const mozo_id = S.modalCuenta.mozo;
       if (!mozo_id && S.datos.mozos.length) { toast('Elige el nombre del garzón que atendió', 'error'); $('[data-cuenta-garzon]')?.focus(); break; }
       el.disabled = true;
-      const r = await hacer(() => api('POST', `/api/cuentas/${id}/confirmar`, { total: c.total, propina: propinaCuenta(), mozo_id }), `Mesa ${c.mesa}: la cuenta ya está en caja`);
+      const r = await hacer(() => api('POST', `/api/cuentas/${id}/confirmar`, { total: c.total, propina: propinaCuenta(), mozo_id }), `${lugar(c)}: la cuenta ya está en caja`);
       if (r) { cerrarModal(); S.modalCuenta = null; S.mesaSel = null; render(); } else pintarCuenta();
       break;
     }
@@ -2412,17 +2479,24 @@ document.addEventListener('click', async (e) => {
       if (!c || !puedeTarjeta(c)) break;
       const propina = propinaActual();
       if (!conMaquina()) {
-        if (await confirmar('¿El pago salió aprobado en tu terminal?', `Mesa ${c.mesa}: ${clp(aPagarDe(c))}`, 'Sí, salió aprobado')) await cobrarAqui(c, 'tarjeta', propina);
+        if (await confirmar('¿El pago salió aprobado en tu terminal?', `${lugar(c)}: ${clp(aPagarDe(c))}`, 'Sí, salió aprobado')) await cobrarAqui(c, 'tarjeta', propina);
         break;
       }
       // un solo toque: el monto se va a la máquina y la pantalla queda esperando
       S.esperaMin = null;
-      S.enviandoTarjeta = { mesa: c.mesa, tarjeta: { estado: 'creando', monto: aPagarDe(c), propina } };
+      S.enviandoTarjeta = { mesa: c.mesa, llevar: c.llevar, cliente: c.cliente, tarjeta: { estado: 'creando', monto: aPagarDe(c), propina } };
       render();
       const ok = await hacer(() => api('POST', `/api/cuentas/${id}/tarjeta`, { total: c.total, propina, abono: c.abono }));
       S.enviandoTarjeta = null;
       if (!ok) await refrescar();
       render();
+      break;
+    }
+    case 'cobrar-transferencia': {
+      const c = S.cuentas.find((x) => x.id === id);
+      if (!c || !puedeTarjeta(c)) break;
+      const propina = propinaActual();
+      if (await confirmar(`¿Ya llegaron los ${clp(aPagarDe(c))} al banco?`, `${lugar(c)}. Revísalo en la cuenta del restaurante: el comprobante del cliente no asegura que el dinero llegó.`, 'Sí, ya llegó')) await cobrarAqui(c, 'transferencia', propina);
       break;
     }
     case 'espera-aparte': {
@@ -2441,14 +2515,14 @@ document.addEventListener('click', async (e) => {
       const recibido = S.recibido !== '' ? Number(S.recibido) : null;
       const detalle = [propina || c.abono ? `Cuenta ${clp(c.total)}${propina ? ` + propina ${clp(propina)}` : ''}${c.abono ? ` − abono ${clp(c.abono)}` : ''} = ${clp(aPagar)}` : `Total: ${clp(c.total)}`];
       if (recibido != null) detalle.push(`Recibido: ${clp(recibido)} · Vuelto: ${clp(recibido - aPagar)}`);
-      if (await confirmar(`¿Cobrar en efectivo la mesa ${c.mesa}?`, detalle.join('\n'), `Sí, cobrar ${clp(aPagar)}`)) await cobrarAqui(c, 'efectivo', propina, recibido);
+      if (await confirmar(`¿Cobrar en efectivo ${elLugar(c)}?`, detalle.join('\n'), `Sí, cobrar ${clp(aPagar)}`)) await cobrarAqui(c, 'efectivo', propina, recibido);
       break;
     }
     case 'cobrar-cubierta': {
       const c = S.cuentas.find((x) => x.id === id);
       if (!c || !cubierta(c)) break;
       const sobra = -aPagarDe(c);
-      if (await confirmar(`¿Cerrar la mesa ${c.mesa}?`, sobra > 0 ? `Entrega ${clp(sobra)} en efectivo al cliente: es lo que sobró de su abono.` : 'El abono cubre toda la cuenta.', sobra > 0 ? 'Ya lo devolví, cerrar' : 'Sí, cerrar')) await cobrarAqui(c, 'abono', propinaActual());
+      if (await confirmar(`¿Cerrar ${elLugar(c)}?`, sobra > 0 ? `Entrega ${clp(sobra)} en efectivo al cliente: es lo que sobró de su abono.` : 'El abono cubre toda la cuenta.', sobra > 0 ? 'Ya lo devolví, cerrar' : 'Sí, cerrar')) await cobrarAqui(c, 'abono', propinaActual());
       break;
     }
 
@@ -2783,6 +2857,16 @@ document.addEventListener('submit', async (e) => {
       items: antes ? items.map((i) => ({ plato_id: i.plato_id, cantidad: i.cantidad })) : [] };
     r = await hacer(() => (id ? api('PUT', `/api/reservas/${id}`, cuerpo) : api('POST', '/api/reservas', cuerpo)), pagada ? 'Reserva actualizada' : cuerpo.abonado ? 'Reserva confirmada con su abono' : 'Reserva anotada. Ahora cobra el abono');
     if (r) { S.reservaSel = r.id; S.pagoOk = null; S.mesaLlegada = null; cerrarModal(); render(); verDetalleReserva(); }
+  }
+  if (f.id === 'form-llevar') {
+    const nombre = String(fd.get('nombre')).trim().replace(/\s+/g, ' ');
+    if (!nombre) { toast('Escribe a nombre de quién es el pedido', 'error'); boton.disabled = false; return; }
+    const clave = `n${Date.now()}`;
+    S.borradores[clave] = { items: [], nota: '', nombre, nuevo: true };
+    guardarBorradores();
+    cerrarModal();
+    abrirLlevar(clave);
+    return;
   }
   if (f.id === 'form-plato') {
     const cuerpo = { nombre: fd.get('nombre'), descripcion: fd.get('descripcion'), precio: Number(fd.get('precio')), categoria_id: Number(fd.get('categoria_id')), alergenos: fd.getAll('alergenos'), disponible: fd.get('disponible') === 'on' };

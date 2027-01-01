@@ -240,6 +240,17 @@ CREATE TABLE IF NOT EXISTS reparto_partes (
 );
 `);
 // ---------- reservas con abono ----------
+// cuenta pagada por transferencia: metodo_pago queda en NULL, porque su tabla solo admite efectivo o tarjeta
+if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'transferencia')) {
+  db.exec('ALTER TABLE cuentas ADD COLUMN transferencia INTEGER NOT NULL DEFAULT 0');
+}
+// pedidos para llevar: cada uno es una cuenta sin mesa. mesa_id no admite NULL, así que usan una mesa 0 que nunca
+// está activa: no aparece en el salón y puede tener varias cuentas abiertas a la vez
+if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'llevar')) {
+  db.exec('ALTER TABLE cuentas ADD COLUMN llevar INTEGER NOT NULL DEFAULT 0');
+  db.exec('ALTER TABLE cuentas ADD COLUMN cliente TEXT'); // cifrado
+}
+db.exec('INSERT OR IGNORE INTO mesas (numero, activa) VALUES (0, 0)');
 // lo que se descontó de la cuenta por el abono de una reserva (el total sigue siendo la venta completa)
 if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'abono')) {
   db.exec('ALTER TABLE cuentas ADD COLUMN abono INTEGER NOT NULL DEFAULT 0 CHECK (abono >= 0)');
