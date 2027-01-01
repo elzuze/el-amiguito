@@ -44,6 +44,8 @@ const ICONOS = {
   entregar: '<path d="M4 18h16M5 15a7 7 0 0 1 14 0zM12 8V6"/>',
   campana: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/>',
   campanaNo: '<path d="M6 16V11a6 6 0 0 1 9.5-4.9M18 11v5l1.5 2H9M10 20.5h4M4 4l16 16"/>',
+  ojo: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  ojoNo: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 20L20 4"/>',
   instalar: '<path d="M12 3v11M7.5 10l4.5 4.5L16.5 10M4 16v4h16v-4"/>',
   seguridad: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
 };
@@ -84,6 +86,7 @@ const S = {
   propinas: null, pagos: null, maquinas: null, reparto: {},
   modalPlato: null, lineaNueva: null,
   reservas: null, reservaSel: null, formReserva: null, mesaLlegada: null,
+  verDinero: false,
   odos: new Map(),
   eventos: null,
 };
@@ -110,6 +113,16 @@ function odo(clave, valor, desdeCero = false) {
     ? `<span class="odo-d" aria-hidden="true"><span class="odo-c" data-d="${c}" style="--d:${c}">${DIGITOS}</span></span>`
     : `<span class="odo-s" aria-hidden="true">${esc(c)}</span>`)).join('')}</span>`;
 }
+/* El dinero acumulado parte oculto cada vez que se abre la app y se muestra con el ojo.
+   Los montos para cobrar, las cuentas y los precios de la carta se ven siempre. */
+const OCULTO = '$ •••';
+const plata = (n) => (S.verDinero ? clp(n) : OCULTO);
+const odoPlata = (clave, valor, desdeCero) => (S.verDinero ? odo(clave, valor, desdeCero) : `<span class="dinero-oculto" role="img" aria-label="Monto oculto">${OCULTO}</span>`);
+function botonOjo(cobro = '') {
+  const t = S.verDinero ? 'Ocultar el dinero' : 'Mostrar el dinero';
+  return `<button class="btn-ojo" type="button" data-accion="ver-dinero" ${cobro ? `data-cobro="${cobro}"` : ''} title="${t}" aria-label="${t}">${icono(S.verDinero ? 'ojo' : 'ojoNo')}</button>`;
+}
+const tituloDinero = (texto) => `<div class="titulo-dinero">${titulo(texto)}${botonOjo()}</div>`;
 function animarOdos(raiz = document) {
   for (const el of $$('.odo[data-odo]', raiz)) {
     const clave = el.dataset.odo;
@@ -524,7 +537,7 @@ function terminarSesion(mensaje) {
   S.eventos = null;
   clearTimeout(relojSesion);
   cerrarModal();
-  S.datos = null; S.mesaSel = null; S.odos.clear();
+  S.datos = null; S.mesaSel = null; S.verDinero = false; S.odos.clear();
   pantallaEntrada('entrar', mensaje);
 }
 
@@ -661,6 +674,7 @@ const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 's
 const mayuscula = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 // montos abreviados para las etiquetas de los gráficos: $845k, $1,2M
 function corto(n) {
+  if (!S.verDinero) return OCULTO;
   const v = Math.round(Number(n) || 0);
   if (v >= 1e6) return `$${(v / 1e6).toFixed(v >= 1e7 ? 0 : 1).replace('.', ',')}M`;
   if (v >= 1e3) return `$${Math.round(v / 1e3)}k`;
@@ -688,8 +702,8 @@ function grafico({ id, datos, etiqueta, accionBarra, resaltar, resumen }) {
         const etq = etiqueta(d, i);
         const tag = accionBarra && d.total ? 'button' : 'div';
         const extra = tag === 'button' ? ` type="button" data-accion="${accionBarra}" data-n="${d.n}" aria-label="Ver ${esc(etq.largo)}"` : '';
-        return `<${tag} class="barra ${resaltar?.(d) ? 'hoy' : ''} ${d.futuro ? 'futuro' : ''}"${extra} title="${esc(etq.largo)} · ${clp(d.total)}">
-          <b>${pocas && d.total ? corto(d.total) : ''}</b><i style="--h:${(d.total / max) * 100}%;--i:${i}"></i><small>${esc(etq.corto)}</small></${tag}>`;
+        return `<${tag} class="barra ${resaltar?.(d) ? 'hoy' : ''} ${d.futuro ? 'futuro' : ''}"${extra} title="${esc(etq.largo)} · ${plata(d.total)}">
+          <b>${pocas && d.total && S.verDinero ? corto(d.total) : ''}</b><i style="--h:${(d.total / max) * 100}%;--i:${i}"></i><small>${esc(etq.corto)}</small></${tag}>`;
       }).join('')}</div>
     </div>
   </div>`;
@@ -709,20 +723,20 @@ const encabezado = (texto, ayuda) => `<div class="grupo-titulo seccion-titulo"><
 function ranking(lista, vacio) {
   if (!lista.length) return `<p class="subtitulo">${esc(vacio)}</p>`;
   const max = Math.max(1, ...lista.map((x) => x.veces));
-  return `<ol class="ranking ranking-num">${lista.map((x) => `<li><span>${x.texto}</span><b>${clp(x.monto)}</b><span class="riel-barra"><i style="--w:${(x.veces / max) * 100}%"></i></span></li>`).join('')}</ol>`;
+  return `<ol class="ranking ranking-num">${lista.map((x) => `<li><span>${x.texto}</span><b>${plata(x.monto)}</b><span class="riel-barra"><i style="--w:${(x.veces / max) * 100}%"></i></span></li>`).join('')}</ol>`;
 }
 const rankingPlatos = (platos, vacio) => ranking(platos.map((p) => ({ texto: `<b>${p.cantidad}×</b> ${esc(p.nombre)}`, veces: p.cantidad, monto: p.monto })), vacio);
-const rankingMesas = (mesas, vacio, llevar) => (llevar?.cuentas ? `${mesas.length ? rankingMesas(mesas, vacio) : ''}<p class="nota-propina">Para llevar: <b>${plural(llevar.cuentas, 'pedido', 'pedidos')}</b> por ${clp(llevar.total)}.</p>` : ranking(mesas.slice(0, 10).map((m) => ({ texto: `<b>Mesa ${m.mesa}</b> ${plural(m.veces, 'vez', 'veces')}`, veces: m.veces, monto: m.monto })), vacio));
+const rankingMesas = (mesas, vacio, llevar) => (llevar?.cuentas ? `${mesas.length ? rankingMesas(mesas, vacio) : ''}<p class="nota-propina">Para llevar: <b>${plural(llevar.cuentas, 'pedido', 'pedidos')}</b> por ${plata(llevar.total)}.</p>` : ranking(mesas.slice(0, 10).map((m) => ({ texto: `<b>Mesa ${m.mesa}</b> ${plural(m.veces, 'vez', 'veces')}`, veces: m.veces, monto: m.monto })), vacio));
 function bloqueMetodos(porMetodo, ventas, propinas = 0, abonos = 0) {
   const total = ventas - abonos;
   const partes = [['efectivo', 'var(--verde)'], ['tarjeta', 'var(--ambar-osc)'], ['transferencia', 'var(--tinta-2)']]
     .map(([k, color]) => ({ t: METODOS[k].t, color, monto: porMetodo[k] || 0, pct: total ? Math.round(((porMetodo[k] || 0) / total) * 100) : 0 }));
   return `<div class="metodo-barra" role="img" aria-label="${partes.map((p) => `${p.t} ${p.pct}%`).join(', ')}">${partes.map((p) => `<i style="width:${total ? (p.monto / total) * 100 : 0}%;background:${p.color}"></i>`).join('')}</div>
     <div class="metodos-leyenda">
-      ${partes.map((p) => `<span><i style="background:${p.color}"></i>${p.t} <b>${clp(p.monto)}</b> <small>${p.pct}%</small></span>`).join('')}
+      ${partes.map((p) => `<span><i style="background:${p.color}"></i>${p.t} <b>${plata(p.monto)}</b> <small>${p.pct}%</small></span>`).join('')}
     </div>
-    ${abonos ? `<p class="nota-propina">Otros <b>${clp(abonos)}</b> ya estaban pagados con abonos de reservas.</p>` : ''}
-    ${propinas ? `<p class="nota-propina">Además, <b>${clp(propinas)}</b> en propinas para los mozos (no cuentan como ingreso).</p>` : ''}`;
+    ${abonos ? `<p class="nota-propina">Otros <b>${plata(abonos)}</b> ya estaban pagados con abonos de reservas.</p>` : ''}
+    ${propinas ? `<p class="nota-propina">Además, <b>${plata(propinas)}</b> en propinas para los mozos (no cuentan como ingreso).</p>` : ''}`;
 }
 
 /* =========================================================
@@ -730,7 +744,7 @@ function bloqueMetodos(porMetodo, ventas, propinas = 0, abonos = 0) {
    ========================================================= */
 function vistaPanel() {
   const r = S.ingresos;
-  const cab = `<div class="barra-vista"><div>${titulo('Hoy')}<div class="subtitulo">${mayuscula(new Date(ahora()).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }))} · se actualiza solo con cada cobro</div></div></div>`;
+  const cab = `<div class="barra-vista"><div>${tituloDinero('Hoy')}<div class="subtitulo">${mayuscula(new Date(ahora()).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }))} · se actualiza solo con cada cobro</div></div></div>`;
   if (!r) return cab + '<div class="vacio"><b>Cargando…</b></div>';
   const diaSemana = new Date(r.semanaPasada.dia).toLocaleDateString('es-CL', { weekday: 'long' });
 
@@ -745,27 +759,27 @@ function vistaPanel() {
 
   return `<div class="dueno">${cab}
     <div class="tarjetas">
-      <div class="tarjeta placa grande"><small>Cobrado hoy</small><strong>${odo('ing-total', r.total, true)}</strong>
+      <div class="tarjeta placa grande"><small>Cobrado hoy</small><strong>${odoPlata('ing-total', r.total, true)}</strong>
         <span>${plural(r.cuentas, 'cuenta cobrada', 'cuentas cobradas')}</span>
         ${variacion(r.total, r.semanaPasada.total, `el ${diaSemana} pasado a esta hora`)}</div>
-      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odo('ing-prom', r.promedio, true)}</strong><span>lo que se paga por cuenta</span></div>
-      <div class="tarjeta placa"><small>Por cobrar ahora</small><strong>${odo('ing-curso', r.enCurso.total, true)}</strong><span>${plural(r.enCurso.cuentas, 'cuenta abierta', 'cuentas abiertas')}</span></div>
-      <div class="tarjeta placa"><small>Propinas de hoy</small><strong>${odo('ing-propinas', r.propinas, true)}</strong><span>aparte de las ventas</span></div>
+      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odoPlata('ing-prom', r.promedio, true)}</strong><span>lo que se paga por cuenta</span></div>
+      <div class="tarjeta placa"><small>Por cobrar ahora</small><strong>${odoPlata('ing-curso', r.enCurso.total, true)}</strong><span>${plural(r.enCurso.cuentas, 'cuenta abierta', 'cuentas abiertas')}</span></div>
+      <div class="tarjeta placa"><small>Propinas de hoy</small><strong>${odoPlata('ing-propinas', r.propinas, true)}</strong><span>aparte de las ventas</span></div>
     </div>
 
     ${encabezado('Cómo va el día', 'Cuándo se vende más y qué pasa en el salón ahora mismo.')}
     <div class="rejilla-2">
       <section class="panel placa"><h3>Ventas por hora</h3>
-        <p class="panel-ayuda">${mejorHora.total ? `La hora más fuerte fue <b>${mejorHora.n}:00</b> con ${clp(mejorHora.total)}.` : 'Todavía no hay cobros hoy.'}</p>
+        <p class="panel-ayuda">${mejorHora.total ? `La hora más fuerte fue <b>${mejorHora.n}:00</b> con ${plata(mejorHora.total)}.` : 'Todavía no hay cobros hoy.'}</p>
         ${grafico({ datos: horas, etiqueta: (d) => ({ corto: `${d.n}h`, largo: `${d.n}:00 a ${d.n + 1}:00` }), resaltar: (d) => d.n === horaActual,
           resumen: `Ventas por hora de hoy. Máximo ${corto(mejorHora.total)} a las ${mejorHora.n}:00.` })}
         <p class="nota-grafico"><i class="punto-hoy"></i> En rojo, la hora actual.</p>
       </section>
       <section class="panel placa"><h3>Mesas en este momento</h3>
         <p class="panel-ayuda"><b>${S.datos.mesas.filter((m) => !mesaLibre(m)).length} de ${S.datos.mesas.length}</b> en uso. El monto es lo que lleva cada mesa que aún no paga.</p>
-        <div class="mini-mesas">${S.datos.mesas.map((m) => { return `<div class="mini-mesa ${estadoMesa(m)}"><b>${m.numero}</b><small>${m.cuenta_id ? clp(m.total) : m.reserva ? 'Reserva' : 'Libre'}</small></div>`; }).join('')}</div>
+        <div class="mini-mesas">${S.datos.mesas.map((m) => { return `<div class="mini-mesa ${estadoMesa(m)}"><b>${m.numero}</b><small>${m.cuenta_id ? plata(m.total) : m.reserva ? 'Reserva' : 'Libre'}</small></div>`; }).join('')}</div>
         ${LEYENDA}
-        ${r.enCurso.llevar ? `<p class="nota-propina">Además, <b>${plural(r.enCurso.llevar, 'pedido', 'pedidos')} para llevar</b> por ${clp(r.enCurso.totalLlevar)}.</p>` : ''}
+        ${r.enCurso.llevar ? `<p class="nota-propina">Además, <b>${plural(r.enCurso.llevar, 'pedido', 'pedidos')} para llevar</b> por ${plata(r.enCurso.totalLlevar)}.</p>` : ''}
       </section>
     </div>
 
@@ -795,7 +809,7 @@ function vistaHistorial() {
   const enElFuturo = esMes ? (h.anio > hoy.getFullYear() || (h.anio === hoy.getFullYear() && h.mes >= hoy.getMonth() + 1)) : h.anio >= hoy.getFullYear();
   const primerAnio = r?.primerAnio ?? hoy.getFullYear();
   const enElPasado = esMes ? (h.anio < primerAnio || (h.anio === primerAnio && h.mes <= 1)) : h.anio <= primerAnio;
-  const cab = `<div class="barra-vista"><div>${titulo('Ingresos')}<div class="subtitulo">Todo lo cobrado queda guardado. Elige un mes o un año para verlo y compararlo.</div></div>
+  const cab = `<div class="barra-vista"><div>${tituloDinero('Ingresos')}<div class="subtitulo">Todo lo cobrado queda guardado. Elige un mes o un año para verlo y compararlo.</div></div>
     <div class="controles-periodo">
       ${segmentos('hist-tipo', h.tipo, [['mes', 'Por mes'], ['anio', 'Por año']], 'Ver por')}
       <div class="navegar-periodo">
@@ -814,23 +828,23 @@ function vistaHistorial() {
     : (d) => ({ corto: MESES_CORTOS[d.n - 1], largo: `${mayuscula(MESES[d.n - 1])} ${r.anio}` });
   const esHoy = (d) => (esMes ? new Date(d.desde).toDateString() === hoy.toDateString() : r.enCurso && d.n === hoy.getMonth() + 1);
   const mejor = r.mejor ? etiqueta(r.mejor).largo : null;
-  const filas = r.serie.filter((d) => !d.futuro).map((d) => [esc(mayuscula(etiqueta(d).largo)), d.cuentas, d.cuentas ? clp(Math.round(d.total / d.cuentas)) : '—', clp(d.total)]);
+  const filas = r.serie.filter((d) => !d.futuro).map((d) => [esc(mayuscula(etiqueta(d).largo)), d.cuentas, d.cuentas ? plata(Math.round(d.total / d.cuentas)) : '—', plata(d.total)]);
 
   return `<div class="dueno">${cab}
     <div class="tarjetas">
-      <div class="tarjeta placa grande"><small>Total ${esMes ? 'del mes' : 'del año'}${r.enCurso ? ' hasta hoy' : ''}</small><strong>${odo(`hist-total-${h.tipo}`, r.total, true)}</strong>
+      <div class="tarjeta placa grande"><small>Total ${esMes ? 'del mes' : 'del año'}${r.enCurso ? ' hasta hoy' : ''}</small><strong>${odoPlata(`hist-total-${h.tipo}`, r.total, true)}</strong>
         <span>${plural(r.cuentas, 'cuenta cobrada', 'cuentas cobradas')}</span>
         ${variacion(r.total, r.anterior.total, contra)}</div>
-      <div class="tarjeta placa"><small>Promedio por ${unidad}</small><strong>${odo(`hist-unidad-${h.tipo}`, r.promedioPorUnidad, true)}</strong><span>${r.enCurso ? `contando hasta hoy` : `en ${esMes ? 'los días del mes' : 'los 12 meses'}`}</span></div>
-      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odo(`hist-ticket-${h.tipo}`, r.promedio, true)}</strong><span>lo que se paga por cuenta</span></div>
-      <div class="tarjeta placa"><small>Mejor ${unidad}</small><strong class="texto-tarjeta">${mejor ? esc(mayuscula(mejor)) : '—'}</strong><span>${r.mejor ? clp(r.mejor.total) : 'Sin ventas todavía'}</span></div>
+      <div class="tarjeta placa"><small>Promedio por ${unidad}</small><strong>${odoPlata(`hist-unidad-${h.tipo}`, r.promedioPorUnidad, true)}</strong><span>${r.enCurso ? `contando hasta hoy` : `en ${esMes ? 'los días del mes' : 'los 12 meses'}`}</span></div>
+      <div class="tarjeta placa"><small>Ticket promedio</small><strong>${odoPlata(`hist-ticket-${h.tipo}`, r.promedio, true)}</strong><span>lo que se paga por cuenta</span></div>
+      <div class="tarjeta placa"><small>Mejor ${unidad}</small><strong class="texto-tarjeta">${mejor ? esc(mayuscula(mejor)) : '—'}</strong><span>${r.mejor ? plata(r.mejor.total) : 'Sin ventas todavía'}</span></div>
     </div>
 
     <section class="panel placa">
       <h3>Ventas por ${unidad}</h3>
-      <p class="panel-ayuda">${esMes ? 'Cada barra es un día del mes.' : 'Cada barra es un mes. <b>Toca un mes</b> para ver sus días.'}${r.anterior.completo ? ` ${esMes ? 'El mes' : 'El año'} anterior completo sumó ${clp(r.anterior.completo)}.` : ''}</p>
+      <p class="panel-ayuda">${esMes ? 'Cada barra es un día del mes.' : 'Cada barra es un mes. <b>Toca un mes</b> para ver sus días.'}${r.anterior.completo ? ` ${esMes ? 'El mes' : 'El año'} anterior completo sumó ${plata(r.anterior.completo)}.` : ''}</p>
       ${grafico({ datos: r.serie, etiqueta, resaltar: esHoy, accionBarra: esMes ? null : 'hist-abrir-mes',
-        resumen: `Ventas por ${unidad} de ${r.nombre}. Total ${clp(r.total)}.${mejor ? ` Mejor ${unidad}: ${mejor}.` : ''}` })}
+        resumen: `Ventas por ${unidad} de ${r.nombre}. Total ${plata(r.total)}.${mejor ? ` Mejor ${unidad}: ${mejor}.` : ''}` })}
       <p class="nota-grafico"><i class="punto-hoy"></i> En rojo, ${esMes ? 'hoy' : 'el mes actual'}.</p>
       ${tablaDatos(`Ver los números de cada ${unidad}`, [mayuscula(unidad), 'Cuentas', 'Ticket', 'Total'], filas)}
     </section>
@@ -902,7 +916,7 @@ function tablaEquipo({ titulo: tit, ayuda, lista, columnas, vacio }) {
 }
 function vistaRendimiento() {
   const r = S.rendimiento;
-  const cab = `<div class="barra-vista"><div>${titulo('Rendimiento')}<div class="subtitulo">Compara a cada trabajador con los de su mismo cargo para ver quién rinde mejor.</div></div>
+  const cab = `<div class="barra-vista"><div>${tituloDinero('Rendimiento')}<div class="subtitulo">Compara a cada trabajador con los de su mismo cargo para ver quién rinde mejor.</div></div>
     ${segmentos('rend-periodo', S.rendPeriodo, [['hoy', 'Hoy'], ['semana', 'Esta semana'], ['mes', 'Este mes']], 'Período')}</div>`;
   if (!r || r.periodo !== S.rendPeriodo) return `<div class="dueno">${cab}<div class="vacio"><b>Cargando…</b></div></div>`;
   return `<div class="dueno">${cab}
@@ -916,15 +930,15 @@ function vistaRendimiento() {
     </details>
     ${tablaEquipo({ titulo: 'Mozos', ayuda: 'Ventas, propinas y cuentas atendidas.', lista: r.mozos, vacio: `Ningún mozo tomó pedidos ${PERIODOS[r.periodo]}.`,
       columnas: [
-        { titulo: 'Vendió', valor: (x) => x.ventas, formato: clp },
-        { titulo: 'Propinas', valor: (x) => x.propinas, formato: clp },
+        { titulo: 'Vendió', valor: (x) => x.ventas, formato: plata },
+        { titulo: 'Propinas', valor: (x) => x.propinas, formato: plata },
         { titulo: 'Cuentas', valor: (x) => x.mesas, formato: String },
-        { titulo: 'Ticket promedio', valor: (x) => x.ticket || null, formato: clp },
+        { titulo: 'Ticket promedio', valor: (x) => x.ticket || null, formato: plata },
       ] })}
     ${tablaEquipo({ titulo: 'Caja', ayuda: 'Cuentas cobradas y monto total.', lista: r.caja, vacio: `No se cobró ninguna cuenta ${PERIODOS[r.periodo]}.`,
       columnas: [
         { titulo: 'Cobros', valor: (x) => x.cobros, formato: String },
-        { titulo: 'Monto', valor: (x) => x.monto, formato: clp },
+        { titulo: 'Monto', valor: (x) => x.monto, formato: plata },
         { titulo: 'Efectivo', valor: (x) => x.efectivo, formato: String },
         { titulo: 'Tarjeta', valor: (x) => x.tarjeta, formato: String },
         { titulo: 'Transferencia', valor: (x) => x.transferencia, formato: String },
@@ -1237,14 +1251,14 @@ function mostrarCodigo(nombre, codigo, texto) {
 function vistaMesasAdmin() {
   const { mesas } = S.datos;
   return `<div class="dueno">
-    <div class="barra-vista"><div>${titulo('Mesas')}<div class="subtitulo">${mesas.length} mesas en el salón. Solo se puede eliminar una mesa libre.</div></div>
+    <div class="barra-vista"><div>${tituloDinero('Mesas')}<div class="subtitulo">${mesas.length} mesas en el salón. Solo se puede eliminar una mesa libre.</div></div>
       <button class="btn btn-principal" data-accion="agregar-mesa">+ Agregar mesa</button></div>
     ${LEYENDA}
     ${asignarMesas(mesas)}
     <section class="panel placa">
       <h3>Agregar o quitar mesas</h3>
       <div class="mesas-admin">
-        ${mesas.map((m) => { return `<span class="mesa-chip ${estadoMesa(m)}">Mesa ${m.numero}${m.cuenta_id ? ` · ${clp(m.total)}` : ''}
+        ${mesas.map((m) => { return `<span class="mesa-chip ${estadoMesa(m)}">Mesa ${m.numero}${m.cuenta_id ? ` · ${plata(m.total)}` : ''}
           ${m.cuenta_id ? '<button disabled title="Tiene cuenta abierta" aria-label="Mesa ocupada">·</button>' : `<button data-accion="borrar-mesa" data-id="${m.id}" aria-label="Eliminar mesa ${m.numero}" title="Eliminar">×</button>`}</span>`; }).join('')}
       </div>
     </section>
@@ -1280,22 +1294,33 @@ function vistaMozo() {
   return vistaMesa(mesa);
 }
 
-// pedidos para llevar abiertos. En caja solo los que faltan por anotar: los demás ya están en "Por cobrar"
+const botonEntregado = (c) => (c.llevar && !c.entregado_en ? `<button class="btn btn-entregado" data-accion="entregar-llevar" data-id="${c.id}">${icono('entregar')}Entregado</button>` : '');
+// Pedidos para llevar por anotar, por entregar o por cobrar. En caja, los ya entregados quedan solo en "Por cobrar"
 function bloqueLlevar() {
   const enCaja = S.vista === 'caja';
-  const claves = [...new Set([...(enCaja ? [] : S.cuentas.filter((c) => c.llevar).map((c) => `c${c.id}`)),
+  const claves = [...new Set([...S.cuentas.filter((c) => c.llevar && !(enCaja && c.entregado_en)).sort((a, b) => a.id - b.id).map((c) => `c${c.id}`),
     ...Object.keys(S.borradores).filter((k) => /^[cn]/.test(k) && (!enCaja || cantBorrador(S.borradores[k])))])];
   const pedidos = claves.map(mesaPorId).filter(Boolean);
+  const pagados = S.datos.porEntregar || [];
+  const tarjeta = (m) => {
+    const cuenta = m.cuenta_id ? cuentaDe(m) : null;
+    const porAnotar = cantBorrador(S.borradores[m.id] || { items: [] });
+    // en caja, tocarlo lo elige para cobrar; si el mozo aún no lo manda, solo se puede marcar entregado
+    const accion = enCaja && cuenta && !porAnotar ? (m.confirmada_en ? `data-accion="sel-cuenta" data-id="${cuenta.id}"` : 'disabled') : `data-accion="abrir-llevar" data-clave="${esc(m.id)}"`;
+    const estado = porAnotar ? `Por anotar: ${porAnotar}` : cuenta?.entregado_en ? 'Entregado, falta cobrar' : m.confirmada_en ? (enCaja ? 'Por cobrar' : 'Pagando en caja') : m.cuenta_id ? 'Anotado' : 'Sin platos';
+    return `<div class="llevar-pedido"><button class="mesa ${estadoMesa(m)} ${porAnotar ? 'por-anotar' : ''}" ${accion}>
+        <span class="mesa-cliente">${esc(m.cliente)}</span>
+        <span class="mesa-situacion">${estado}</span>
+        <span class="mesa-info">${m.cuenta_id ? plata(m.total) : ''}</span>
+      </button>${cuenta && !porAnotar ? botonEntregado(cuenta) : ''}</div>`;
+  };
   return `<section class="llevar">
     <div class="llevar-cab"><h2>Para llevar</h2><button class="btn btn-sec" data-accion="nuevo-llevar">+ Nuevo pedido</button></div>
-    ${pedidos.length ? `<div class="mesas">${pedidos.map((m) => {
-      const porAnotar = cantBorrador(S.borradores[m.id] || { items: [] });
-      return `<button class="mesa ${estadoMesa(m)} ${porAnotar ? 'por-anotar' : ''}" data-accion="abrir-llevar" data-clave="${esc(m.id)}">
-        <span class="mesa-cliente">${esc(m.cliente)}</span>
-        <span class="mesa-situacion">${porAnotar ? `Por anotar: ${porAnotar}` : m.confirmada_en ? 'Pagando en caja' : m.cuenta_id ? 'Anotado' : 'Sin platos'}</span>
-        <span class="mesa-info">${m.cuenta_id ? clp(m.total) : ''}</span>
-      </button>`;
-    }).join('')}</div>` : ''}
+    ${pedidos.length || pagados.length ? `<div class="mesas">${pagados.map((c) => `<div class="llevar-pedido"><div class="mesa estado-uso">
+        <span class="mesa-cliente">${esc(c.cliente)}</span>
+        <span class="mesa-situacion">Pagado, falta entregar</span>
+        <span class="llevar-platos">${c.platos.map((p) => `${p.cantidad}× ${esc(p.nombre)}`).join(', ')}</span>
+      </div>${botonEntregado(c)}</div>`).join('')}${pedidos.map(tarjeta).join('')}</div>` : ''}
   </section>`;
 }
 function vistaMesas() {
@@ -1305,7 +1330,7 @@ function vistaMesas() {
   const ayuda = propias ? (S.verTodas ? 'Todas las mesas del salón, por si cubres a un compañero' : 'Estas son tus mesas. Toca una para anotar su pedido')
     : esDueno() ? 'Toca una mesa para anotar su pedido' : 'Aún no tienes mesas asignadas: puedes atender cualquiera';
   return `
-    <div class="barra-vista"><div>${titulo(propias && !S.verTodas ? 'Mis mesas' : 'Mesas')}<div class="subtitulo">${ayuda}</div></div>
+    <div class="barra-vista"><div>${tituloDinero(propias && !S.verTodas ? 'Mis mesas' : 'Mesas')}<div class="subtitulo">${ayuda}</div></div>
       ${propias ? segmentos('ver-mesas', S.verTodas ? 'todas' : 'mias', [['mias', `Mis mesas (${mias.length})`], ['todas', 'Todas']], 'Mesas que se muestran') : ''}</div>
     ${bloqueLlevar()}
     ${mesas.length ? `<div class="mesas">${mesas.map((m) => {
@@ -1316,7 +1341,7 @@ function vistaMesas() {
       return `<button class="mesa ${estadoMesa(m)} ${porAnotar ? 'por-anotar' : ''} ${mesaLibre(m) && !porAnotar ? 'libre' : ''}" data-accion="abrir-mesa" data-id="${m.id}">
         <span class="mesa-num">${m.numero}</span>
         <span class="mesa-situacion">${situacion}</span>
-        <span class="mesa-info">${m.cuenta_id ? odo(`mesa-${m.id}`, m.total) : ''}</span>
+        <span class="mesa-info">${m.cuenta_id ? odoPlata(`mesa-${m.id}`, m.total) : ''}</span>
         ${(S.verTodas || esDueno()) && m.mozo ? `<span class="mesa-mozo">${m.mozo_id === yo().id ? 'Tuya' : esc(m.mozo)}</span>` : ''}
       </button>`;
     }).join('')}</div>` : '<div class="vacio"><b>No hay mesas</b>El dueño puede agregarlas.</div>'}`;
@@ -1444,7 +1469,7 @@ function lineaBorrador(it, i, nueva) {
 }
 
 // lo que pidió la mesa, sumando los platos repetidos
-function platosDeCuenta(c, quitar = false) {
+function platosDeCuenta(c, quitar = false, monto = clp) {
   const grupos = new Map();
   for (const p of c.pedidos) for (const it of p.items) {
     const k = `${it.nombre}|${it.precio}`;
@@ -1452,7 +1477,7 @@ function platosDeCuenta(c, quitar = false) {
     g.cantidad += it.cantidad;
     grupos.set(k, g);
   }
-  return `<ul class="cuenta-platos">${[...grupos.values()].map((g) => `<li><span><b>${g.cantidad}×</b> ${esc(g.nombre)}</span><b>${clp(g.precio * g.cantidad)}</b>${quitar ? `<button class="btn btn-peligro" data-accion="quitar-plato" data-id="${c.id}" data-plato="${g.plato_id}" data-precio="${g.precio}" aria-label="Eliminar un ${esc(g.nombre)}">Eliminar</button>` : ''}</li>`).join('')}</ul>`;
+  return `<ul class="cuenta-platos">${[...grupos.values()].map((g) => `<li><span><b>${g.cantidad}×</b> ${esc(g.nombre)}</span><b>${monto(g.precio * g.cantidad)}</b>${quitar ? `<button class="btn btn-peligro" data-accion="quitar-plato" data-id="${c.id}" data-plato="${g.plato_id}" data-precio="${g.precio}" aria-label="Eliminar un ${esc(g.nombre)}">Eliminar</button>` : ''}</li>`).join('')}</ul>`;
 }
 const diezPorCiento = (total) => Math.round(total / 100) * 10; // redondeado a $10, porque no hay monedas menores
 const propinaCuenta = () => Math.max(0, Math.round(Number(S.modalCuenta?.propina) || 0));
@@ -1498,6 +1523,7 @@ function resumenCuentaMesa(mesa) {
     <div class="ya-cab"><h2>Ya en la cuenta</h2><strong>${clp(cuenta.total)}</strong></div>
     ${cuenta.pedidos.map((p, n) => `<h3 class="ya-vez">${n ? 'Después pidieron' : 'Primer pedido'} <small>${hora(p.creado_en)}${p.mozo ? ` · ${esc(p.mozo)}` : ''}${p.nota ? ` · ${esc(p.nota)}` : ''}</small></h3>
     <ul class="ya-lista">${p.items.map((it) => linea(p, it)).join('')}</ul>`).join('')}
+    ${cuenta.llevar ? (botonEntregado(cuenta) || `<p class="subtitulo">Entregado a las ${hora(cuenta.entregado_en)}.</p>`) : ''}
     ${S.vista === 'caja' ? '' : mesa.confirmada_en ? `<div class="ya-caja"><span>La cuenta está en caja. Si piden algo más, vuelve a ti para confirmarla.</span><button class="btn btn-sec" data-accion="reabrir-cuenta" data-id="${cuenta.id}">Corregir</button></div>`
       : `<button class="btn btn-principal btn-ancho" data-accion="ver-cuenta" data-id="${cuenta.id}">Pedir la cuenta</button>`}
   </section>`;
@@ -1625,6 +1651,16 @@ function abrirLlevar(clave) {
   render();
   window.scrollTo({ top: 0 });
 }
+async function entregarLlevar(id, boton) {
+  const pagado = (S.datos.porEntregar || []).find((c) => c.id === id);
+  const c = pagado || S.cuentas.find((x) => x.id === id);
+  if (!c) return;
+  const platos = pagado ? pagado.platos : c.pedidos.flatMap((p) => p.items);
+  if (!(await confirmar(`¿Ya le entregaste el pedido a ${c.cliente}?`, [...platos.map((p) => `${p.cantidad}× ${p.nombre}`), ...(pagado ? [] : ['', 'Todavía no está pagado: la cuenta sigue abierta.'])].join('\n'), 'Sí, entregado'))) return;
+  boton.disabled = true;
+  if (await hacer(() => api('POST', `/api/cuentas/${id}/entregar`), 'Pedido entregado')) await refrescar();
+  else if (boton.isConnected) boton.disabled = false;
+}
 // se anota al final, cuando todo está en la mesa: recién ahí entra a la cuenta
 async function anotarPedido(boton) {
   const mesaId = S.mesaSel;
@@ -1674,7 +1710,7 @@ function vistaCaja() {
       ${cuentas.length ? `<div class="lista-cuentas">${cuentas.map((c) => `
         <button class="cuenta-btn" aria-pressed="${c.id === S.cajaSel}" data-accion="sel-cuenta" data-id="${c.id}">
           ${c.llevar ? `<span class="cuenta-mesa cuenta-llevar">${icono('llevar')}</span>` : `<span class="cuenta-mesa">${c.mesa}</span>`}
-          <span class="cuenta-info">${c.llevar ? `<b>${esc(c.cliente)}</b><br>Para llevar${c.mozo_id ? ' · ' : ''}` : ''}${c.llevar && !c.mozo_id ? '' : esc(nombreMozo(c.mozo_id))}${c.tarjeta?.activo ? '<br><b>Pagando con tarjeta</b>' : ''}</span>
+          <span class="cuenta-info">${c.llevar ? `<b>${esc(c.cliente)}</b><br>Para llevar${c.mozo_id ? ' · ' : ''}` : ''}${c.llevar && !c.mozo_id ? '' : esc(nombreMozo(c.mozo_id))}${c.entregado_en ? '<br>Ya entregado' : ''}${c.tarjeta?.activo ? '<br><b>Pagando con tarjeta</b>' : ''}</span>
           <span class="cuenta-total">${odo(`cuenta-${c.id}`, Math.max(0, aPagarDe(c, c.propina)))}</span>
         </button>`).join('')}</div>` : '<div class="vacio"><b>Nada por cobrar</b>Cuando un mozo mande una cuenta, aparecerá aquí.</div>'}
     </section>
@@ -1721,7 +1757,7 @@ function pedirQuitar(cuentaId, platoId, precio, pedidoId) {
       <p class="subtitulo">Queda registrado con tu nombre y el dueño puede verlo.</p></div>
     <div class="modal-pie"><button class="btn btn-sec" data-accion="cerrar-modal">No eliminar nada</button></div>`);
 }
-const listaQuitados = (lista, conMesa) => `<ul class="mov-lista">${lista.map((q) => `<li><span>${conMesa ? `${esc(lugar(q))} · ` : ''}${esc(q.nombre)}<small>${MOTIVOS_QUITAR[q.motivo] || ''} · ${esc(q.quien || '')} · ${hora(q.creado_en)}</small></span><b>−${clp(q.precio)}</b></li>`).join('')}</ul>`;
+const listaQuitados = (lista, conMesa) => `<ul class="mov-lista">${lista.map((q) => `<li><span>${conMesa ? `${esc(lugar(q))} · ` : ''}${esc(q.nombre)}<small>${MOTIVOS_QUITAR[q.motivo] || ''} · ${esc(q.quien || '')} · ${hora(q.creado_en)}</small></span><b>−${plata(q.precio)}</b></li>`).join('')}</ul>`;
 async function cobrarAqui(c, metodo, propina, recibido = null) {
   const r = await hacer(() => api('POST', `/api/cuentas/${c.id}/cobrar`, { metodo, total: c.total, propina, recibido, abono: c.abono }));
   if (!r) return;
@@ -1887,25 +1923,25 @@ function vueltoHtml(total) {
 
 function tablaMozos(lista) {
   if (!lista?.length) return '<p class="subtitulo">Aún no hay cuentas cobradas.</p>';
-  return `<ul class="mov-lista mozos-dia">${lista.map((m) => `<li><span>${esc(m.nombre)}<small>${plural(m.mesas, 'cuenta', 'cuentas')} · propinas ${clp(m.propinas)}</small></span><b>${clp(m.ventas)}</b></li>`).join('')}</ul>`;
+  return `<ul class="mov-lista mozos-dia">${lista.map((m) => `<li><span>${esc(m.nombre)}<small>${plural(m.mesas, 'cuenta', 'cuentas')} · propinas ${plata(m.propinas)}</small></span><b>${plata(m.ventas)}</b></li>`).join('')}</ul>`;
 }
 function resumenVentas() {
   const v = S.ventas;
   if (!v) return '<aside class="ventas"><h2>Cobrado hoy</h2></aside>';
   return `<aside class="ventas">
-    <h2>Cobrado hoy</h2>
-    <div class="ventas-total">${odo('ventas-hoy', v.total, true)}</div>
+    <div class="titulo-dinero"><h2>Cobrado hoy</h2>${botonOjo()}</div>
+    <div class="ventas-total">${odoPlata('ventas-hoy', v.total, true)}</div>
     <div class="ventas-sub">${plural(v.cuentas, 'cuenta cobrada', 'cuentas cobradas')}</div>
     <h3 class="ventas-mozos">Cómo va cada mozo</h3>
     ${tablaMozos(v.porMozo)}
     <details class="caja-mas" ${S.ventasMas ? 'open' : ''} data-mas="ventas"><summary>Más detalles</summary>
-      <div class="ventas-metodos">${Object.entries(METODOS).map(([k, m]) => `<div><span>${m.t}</span><b>${clp(v.porMetodo[k] || 0)}</b></div>`).join('')}
-        ${v.abonos ? `<div><span>Ya pagado con abonos</span><b>${clp(v.abonos)}</b></div>` : ''}
-        <div><span>Propinas (aparte)</span><b>${clp(v.propinas)}</b></div></div>
+      <div class="ventas-metodos">${Object.entries(METODOS).map(([k, m]) => `<div><span>${m.t}</span><b>${plata(v.porMetodo[k] || 0)}</b></div>`).join('')}
+        ${v.abonos ? `<div><span>Ya pagado con abonos</span><b>${plata(v.abonos)}</b></div>` : ''}
+        <div><span>Propinas (aparte)</span><b>${plata(v.propinas)}</b></div></div>
       ${v.reservas.lista.length || v.reservas.devueltos.length ? `<h3 class="ventas-mozos">Abonos de reservas de hoy</h3>${movimientosReservas(v.reservas)}` : ''}
-      <div class="fondo-caja"><div><span>Fondo de propinas</span><b>${odo('fondo-caja', v.fondo)}</b></div>
+      <div class="fondo-caja"><div><span>Fondo de propinas</span><b>${odoPlata('fondo-caja', v.fondo)}</b></div>
         <button class="btn btn-sec" data-accion="propina-suelta">Agregar propina</button></div>
-      ${v.pagadas.length ? `<ul class="ventas-lista">${v.pagadas.map((c) => `<li><span>${hora(c.pagada_en)} · ${esc(lugar(c))} · ${esc(medioPago(c))}${c.propina ? `<small>+ ${clp(c.propina)} de propina</small>` : ''}</span><b>${clp(c.total)}</b></li>`).join('')}</ul>` : ''}
+      ${v.pagadas.length ? `<ul class="ventas-lista">${v.pagadas.map((c) => `<li><span>${hora(c.pagada_en)} · ${esc(lugar(c))} · ${esc(medioPago(c))}${c.propina ? `<small>+ ${plata(c.propina)} de propina</small>` : ''}</span><b>${plata(c.total)}</b></li>`).join('')}</ul>` : ''}
     </details>
   </aside>`;
 }
@@ -2102,8 +2138,8 @@ function pedirCancelarReserva(r) {
 }
 // abonos que entraron y salieron en el día: no son ventas hasta que el cliente viene
 function movimientosReservas(r) {
-  return `<ul class="mov-lista">${r.lista.map((x) => `<li><span>${esc(x.nombre)}<small>${mayuscula(medioAbono(x))}, ${hora(x.abonado_en)} · reserva para ${diaReserva(x.en).toLowerCase()}</small></span><b>${clp(x.abono)}</b></li>`).join('')}
-    ${r.devueltos.map((x) => `<li><span>${esc(x.nombre)}<small>Devuelto ${medioDevuelto(x)}, ${hora(x.devuelto_en)}</small></span><b>−${clp(x.devuelto)}</b></li>`).join('')}</ul>`;
+  return `<ul class="mov-lista">${r.lista.map((x) => `<li><span>${esc(x.nombre)}<small>${mayuscula(medioAbono(x))}, ${hora(x.abonado_en)} · reserva para ${diaReserva(x.en).toLowerCase()}</small></span><b>${plata(x.abono)}</b></li>`).join('')}
+    ${r.devueltos.map((x) => `<li><span>${esc(x.nombre)}<small>Devuelto ${medioDevuelto(x)}, ${hora(x.devuelto_en)}</small></span><b>−${plata(x.devuelto)}</b></li>`).join('')}</ul>`;
 }
 
 /* =========================================================
@@ -2112,22 +2148,22 @@ function movimientosReservas(r) {
 const fechaIso = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const moverDia = (iso, n) => { const [a, m, d] = iso.split('-').map(Number); return fechaIso(new Date(a, m - 1, d + n)); };
 const medioPago = (c) => (c.metodo_pago === 'tarjeta' ? nombreTarjeta(c) : METODOS[c.metodo_pago]?.t || 'Abono de reserva');
-const filaCobro = (c) => `<li><button data-accion="ver-cobro" data-id="${c.id}" aria-label="Ver el cobro: ${esc(lugar(c))}, ${clp(c.total + c.propina)}">
-  <span><b>${esc(lugar(c))}</b><small>${hora(c.pagada_en)} · ${esc(medioPago(c))}${c.mozo ? ` · ${esc(c.mozo)}` : ''}</small></span><strong>${clp(c.total + c.propina)}</strong></button></li>`;
+const filaCobro = (c) => `<li><button data-accion="ver-cobro" data-id="${c.id}" aria-label="Ver el cobro: ${esc(lugar(c))}, ${plata(c.total + c.propina)}">
+  <span><b>${esc(lugar(c))}</b><small>${hora(c.pagada_en)} · ${esc(medioPago(c))}${c.mozo ? ` · ${esc(c.mozo)}` : ''}</small></span><strong>${plata(c.total + c.propina)}</strong></button></li>`;
 function vistaCobros() {
   const hoy = fechaIso(ahora());
   const dia = S.diaCobros || hoy;
   const [a, m, d] = dia.split('-').map(Number);
   const r = S.cobros?.dia === dia ? S.cobros : null;
   const lista = (r?.cobros || []).filter((c) => S.filtroCobros === 'todos' || c.metodo_pago === S.filtroCobros);
-  return `<div class="dueno"><div class="barra-vista"><div>${titulo('Cobros')}<div class="subtitulo">Toca un cobro para ver qué pidieron y cómo pagaron.</div></div>
+  return `<div class="dueno"><div class="barra-vista"><div>${tituloDinero('Cobros')}<div class="subtitulo">Toca un cobro para ver qué pidieron y cómo pagaron.</div></div>
       <div class="navegar-periodo"><button class="btn btn-sec" data-accion="dia-cobros" data-n="-1" aria-label="Día anterior">‹</button>
         <input id="dia-cobros" class="entrada" type="date" data-dia-cobros max="${hoy}" value="${dia}" aria-label="Día">
         <button class="btn btn-sec" data-accion="dia-cobros" data-n="1" aria-label="Día siguiente" ${dia >= hoy ? 'disabled' : ''}>›</button></div></div>
     ${!r ? '<div class="vacio"><b>Cargando…</b></div>' : `
     <div class="tarjetas">
-      <div class="tarjeta placa grande"><small>${dia === hoy ? 'Ventas de hoy' : `Ventas del ${d} de ${MESES[m - 1]}${a === new Date(ahora()).getFullYear() ? '' : ` de ${a}`}`}</small><strong>${clp(r.total)}</strong><span>${plural(r.cuentas, 'cuenta cobrada', 'cuentas cobradas')}</span></div>
-      <div class="tarjeta placa"><small>Propinas</small><strong>${clp(r.propinas)}</strong><span>aparte de las ventas</span></div>
+      <div class="tarjeta placa grande"><small>${dia === hoy ? 'Ventas de hoy' : `Ventas del ${d} de ${MESES[m - 1]}${a === new Date(ahora()).getFullYear() ? '' : ` de ${a}`}`}</small><strong>${plata(r.total)}</strong><span>${plural(r.cuentas, 'cuenta cobrada', 'cuentas cobradas')}</span></div>
+      <div class="tarjeta placa"><small>Propinas</small><strong>${plata(r.propinas)}</strong><span>aparte de las ventas</span></div>
     </div>
     <section class="panel placa">
       ${segmentos('filtro-cobros', S.filtroCobros, [['todos', 'Todos'], ['efectivo', 'Efectivo'], ['tarjeta', 'Tarjeta'], ['transferencia', 'Transferencia']], 'Medio de pago')}
@@ -2135,7 +2171,7 @@ function vistaCobros() {
         : `<p class="subtitulo sin-cobros">${r.cuentas ? 'No hay cobros con ese medio de pago.' : 'No se cobró ninguna cuenta este día.'}</p>`}
     </section>
     ${r.reservas.lista.length || r.reservas.devueltos.length ? `<section class="panel placa"><h3>Abonos de reservas</h3><p class="panel-ayuda">Dinero que entró o se devolvió este día. Cuenta como venta cuando el cliente viene y se cobra su mesa.</p>${movimientosReservas(r.reservas)}</section>` : ''}
-    ${r.quitados.length ? `<section class="panel placa"><h3>Platos eliminados</h3><p class="panel-ayuda">${plural(r.quitados.length, 'plato', 'platos')} por ${clp(r.quitados.reduce((t, q) => t + q.precio, 0))}, que no se cobraron.</p>${listaQuitados(r.quitados, true)}</section>` : ''}`}
+    ${r.quitados.length ? `<section class="panel placa"><h3>Platos eliminados</h3><p class="panel-ayuda">${plural(r.quitados.length, 'plato', 'platos')} por ${plata(r.quitados.reduce((t, q) => t + q.precio, 0))}, que no se cobraron.</p>${listaQuitados(r.quitados, true)}</section>` : ''}`}
   </div>`;
 }
 function irDiaCobros(iso) {
@@ -2152,20 +2188,21 @@ async function verCobro(id) {
     ['Fecha', `${new Date(c.pagada_en).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })}, ${hora(c.pagada_en)}`],
     ['Atendió', esc(c.mozo || 'Sin mozo')], ['Cobró', esc(c.cajero || 'Sin registro')],
     [c.llevar ? 'Pedido' : 'En la mesa', `${c.llevar ? 'a' : 'desde'} las ${hora(c.abierta_en)}`],
+    ...(c.entregado_en ? [['Entregado', `a las ${hora(c.entregado_en)}`]] : []),
     ['Medio de pago', esc(medioPago({ ...c, ...(t || {}) }))],
     ...(c.metodo_pago === 'tarjeta' && !t ? [['Terminal', 'Otro terminal, confirmado a mano']] : []),
     ...(t?.marca ? [['Marca', esc(t.marca)]] : []), ...(t?.cuotas > 1 ? [['Cuotas', t.cuotas]] : []),
     ...(t?.manual ? [['Confirmación', 'A mano, mirando la máquina']] : []), ...(t?.orden_id ? [['N.º en Mercado Pago', `<span class="codigo-mp">${esc(t.orden_id)}</span>`]] : []),
-    ...(c.recibido != null ? [['Pagó con', clp(c.recibido)], ['Vuelto', clp(c.recibido - (c.total + c.propina - c.abono))]] : []),
+    ...(c.recibido != null ? [['Pagó con', plata(c.recibido)], ['Vuelto', plata(c.recibido - (c.total + c.propina - c.abono))]] : []),
   ];
   const notas = c.pedidos.flatMap((p) => [...(p.nota ? [esc(p.nota)] : []), ...p.items.filter((i) => i.nota || i.excepciones.length)
     .map((i) => `${esc(i.nombre)}: ${[...i.excepciones.map((e) => esc(EXCEPCIONES[e]?.t || e)), ...(i.nota ? [esc(i.nota)] : [])].join(', ')}`)]);
-  abrirModal(`<div class="modal-cab"><h2>${esc(lugar(c))}</h2><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
+  abrirModal(`<div class="modal-cab"><div class="titulo-dinero"><h2>${esc(lugar(c))}</h2>${botonOjo(c.id)}</div><button class="cerrar" data-accion="cerrar-modal" aria-label="Cerrar">×</button></div>
     <div class="modal-cuerpo">
-      <div class="a-pagar cobro-total"><span>Pagó</span><strong>${clp(c.total + c.propina)}</strong></div>
-      ${platosDeCuenta(c)}
-      <dl class="datos-cobro"><div><dt>Cuenta</dt><dd>${clp(c.total)}</dd></div><div><dt>Propina</dt><dd>${clp(c.propina)}</dd></div>
-        ${c.abono ? `<div><dt>Abono, reserva de ${esc(c.reserva || 'cliente')}</dt><dd>−${clp(c.abono)}</dd></div><div><dt>Pagó al final</dt><dd>${clp(c.total + c.propina - c.abono)}</dd></div>` : ''}</dl>
+      <div class="a-pagar cobro-total"><span>Pagó</span><strong>${plata(c.total + c.propina)}</strong></div>
+      ${platosDeCuenta(c, false, plata)}
+      <dl class="datos-cobro"><div><dt>Cuenta</dt><dd>${plata(c.total)}</dd></div><div><dt>Propina</dt><dd>${plata(c.propina)}</dd></div>
+        ${c.abono ? `<div><dt>Abono, reserva de ${esc(c.reserva || 'cliente')}</dt><dd>−${plata(c.abono)}</dd></div><div><dt>Pagó al final</dt><dd>${plata(c.total + c.propina - c.abono)}</dd></div>` : ''}</dl>
       <dl class="datos-cobro">${datos.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
       ${notas.length ? `<div class="t-nota">${notas.join('<br>')}</div>` : ''}
       ${c.quitados.length ? `<div class="grupo-titulo">Eliminado de la cuenta</div>${listaQuitados(c.quitados)}` : ''}
@@ -2182,8 +2219,8 @@ function estadoReparto() {
   const fondo = S.propinas.fondo;
   const suma = sumaReparto();
   if (!suma) return { html: '<span>Escribe cuánto recibe cada uno</span>', ok: false };
-  if (suma > fondo) return { html: `<span>Te pasas del fondo por</span><strong>${clp(suma - fondo)}</strong>`, ok: false, falta: true };
-  return { html: `<span>Repartes <b>${clp(suma)}</b>. Queda en el fondo</span><strong>${clp(fondo - suma)}</strong>`, ok: true };
+  if (suma > fondo) return { html: `<span>Te pasas del fondo por</span><strong>${plata(suma - fondo)}</strong>`, ok: false, falta: true };
+  return { html: `<span>Repartes <b>${plata(suma)}</b>. Queda en el fondo</span><strong>${plata(fondo - suma)}</strong>`, ok: true };
 }
 function actualizarReparto() {
   const e = estadoReparto();
@@ -2194,16 +2231,17 @@ function actualizarReparto() {
 }
 function vistaPropinas() {
   const p = S.propinas;
-  const cab = `<div class="barra-vista"><div>${titulo('Propinas')}<div class="subtitulo">Caja suma las propinas a un fondo común y tú lo repartes entre los mozos.</div></div></div>`;
+  const cab = `<div class="barra-vista"><div>${tituloDinero('Propinas')}<div class="subtitulo">Caja suma las propinas a un fondo común y tú lo repartes entre los mozos.</div></div></div>`;
   if (!p) return `<div class="dueno">${cab}<div class="vacio"><b>Cargando…</b></div></div>`;
   const e = estadoReparto();
   return `<div class="dueno">${cab}
     <div class="rejilla-2">
       <section class="panel placa">
         <h3>Fondo por repartir</h3>
-        <p class="fondo-total">${odo('fondo-propinas', p.fondo, true)}</p>
+        <p class="fondo-total">${odoPlata('fondo-propinas', p.fondo, true)}</p>
         <p class="panel-ayuda fondo-ayuda">${p.ultimo ? `Último reparto: ${fechaHora(p.ultimo)}.` : 'Todavía no se ha hecho ningún reparto.'} Las propinas no cuentan como ventas del restaurante.</p>
-        ${!p.mozos.length ? '<p class="aviso-suave">No hay mozos activos. Agrégalos en <a href="#personal">Personal</a>.</p>'
+        ${!S.verDinero && p.fondo && p.mozos.length ? '<button class="btn btn-principal" type="button" data-accion="ver-dinero">Mostrar el dinero para repartir</button>'
+          : !p.mozos.length ? '<p class="aviso-suave">No hay mozos activos. Agrégalos en <a href="#personal">Personal</a>.</p>'
           : !p.fondo ? '<p class="subtitulo">Cuando caja cobre una mesa con propina, el dinero aparecerá aquí para repartir.</p>' : `
         <form id="form-reparto" autocomplete="off">
           <div class="reparto-cab"><b>Reparto entre ${plural(p.mozos.length, 'mozo', 'mozos')}</b>
@@ -2218,14 +2256,14 @@ function vistaPropinas() {
         <h3>Propinas recibidas</h3>
         ${p.movimientos.length ? `<ul class="mov-lista">${p.movimientos.map((x) => `<li>
           <span>${x.suelta ? 'Agregada por caja' : `${esc(lugar(x))} · ${METODOS[x.metodo]?.t || 'Abono de reserva'}`}<small>${fechaHora(x.en)}${x.cajero ? ` · ${esc(x.cajero)}` : ''}</small></span>
-          <b>${clp(x.monto)}</b>${x.suelta ? `<button class="btn-texto" data-accion="quitar-suelta" data-id="${x.id}" data-monto="${x.monto}">Quitar</button>` : ''}</li>`).join('')}</ul>`
+          <b>${plata(x.monto)}</b>${x.suelta ? `<button class="btn-texto" data-accion="quitar-suelta" data-id="${x.id}" data-monto="${x.monto}">Quitar</button>` : ''}</li>`).join('')}</ul>`
           : '<p class="subtitulo">Aún no se registran propinas.</p>'}
       </section>
     </div>
     ${encabezado('Repartos anteriores', 'Queda guardado cuánto recibió cada mozo en cada reparto.')}
     ${p.repartos.length ? `<div class="repartos">${p.repartos.map((r) => `<section class="panel placa ${r.anulado_en ? 'anulado' : ''}">
-      <div class="reparto-cab"><div><b>${fechaHora(r.creado_en)}</b>${r.anulado_en ? '<small>Anulado: volvió al fondo</small>' : ''}</div><strong>${clp(r.total)}</strong></div>
-      <ul class="mov-lista">${r.partes.map((x) => `<li><span>${esc(x.nombre)}</span><b>${clp(x.monto)}</b></li>`).join('')}</ul>
+      <div class="reparto-cab"><div><b>${fechaHora(r.creado_en)}</b>${r.anulado_en ? '<small>Anulado: volvió al fondo</small>' : ''}</div><strong>${plata(r.total)}</strong></div>
+      <ul class="mov-lista">${r.partes.map((x) => `<li><span>${esc(x.nombre)}</span><b>${plata(x.monto)}</b></li>`).join('')}</ul>
       ${r.anulado_en ? '' : `<button class="btn-texto" data-accion="anular-reparto" data-id="${r.id}" data-monto="${r.total}">Anular reparto</button>`}
     </section>`).join('')}</div>` : '<p class="subtitulo">Cuando hagas el primer reparto aparecerá aquí.</p>'}
   </div>`;
@@ -2257,7 +2295,7 @@ async function elegirMaquina(id) {
 const serieMaquina = (id) => String(id).split('__').pop();
 function vistaPagos() {
   const p = S.pagos;
-  const cab = `<div class="barra-vista"><div>${titulo('Pagos')}<div class="subtitulo">Conecta la máquina de Mercado Pago para que caja cobre débito y crédito desde el sistema.</div></div></div>`;
+  const cab = `<div class="barra-vista"><div>${tituloDinero('Pagos')}<div class="subtitulo">Conecta la máquina de Mercado Pago para que caja cobre débito y crédito desde el sistema.</div></div></div>`;
   if (!p) return `<div class="dueno">${cab}<div class="vacio"><b>Cargando…</b></div></div>`;
   const lista = p.conectado && p.maquina ? 'Lista para cobrar' : p.conectado ? 'Falta elegir la máquina' : 'Sin conectar';
   return `<div class="dueno">${cab}${alertasPago(p.alertas)}
@@ -2295,7 +2333,7 @@ function vistaPagos() {
     ${encabezado('Últimos cobros con tarjeta', 'Todos los intentos enviados a la máquina, también los que no se aprobaron.')}
     <section class="panel placa">${p.ultimos.length ? `<div class="tabla-scroll"><table class="tabla-pagos"><thead><tr><th>Fecha</th><th>Mesa</th><th>Resultado</th><th>Tarjeta</th><th class="n">Propina</th><th class="n">Cobrado</th></tr></thead>
       <tbody>${p.ultimos.map((x) => `<tr><td>${fechaHora(x.creado_en)}</td><td>${x.llevar ? 'Para llevar' : x.mesa ?? 'Reserva'}</td><td class="res-${x.estado}">${ESTADO_PAGO[x.estado] || x.estado}${x.manual ? ' <small>(a mano)</small>' : ''}</td>
-        <td>${x.tipo ? esc(nombreTarjeta(x)) : '—'}</td><td class="n">${clp(x.propina)}</td><td class="n">${clp(x.monto)}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${x.tipo ? esc(nombreTarjeta(x)) : '—'}</td><td class="n">${plata(x.propina)}</td><td class="n">${plata(x.monto)}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="subtitulo">Aún no se envían cobros a la máquina.</p>'}</section>
   </div>`;
 }
@@ -2386,6 +2424,7 @@ document.addEventListener('click', async (e) => {
         <div class="modal-pie"><button class="btn btn-sec" type="button" data-accion="cerrar-modal">Volver</button><button class="btn btn-principal" type="submit">Elegir platos</button></div>
       </form>`);
       break;
+    case 'entregar-llevar': await entregarLlevar(id, el); break;
     case 'abrir-llevar': abrirLlevar(el.dataset.clave); break;
     case 'volver':
       if (S.borradores[S.mesaSel]?.nuevo && !S.borradores[S.mesaSel].items.length) { delete S.borradores[S.mesaSel]; guardarBorradores(); }
@@ -2676,6 +2715,12 @@ document.addEventListener('click', async (e) => {
       break;
 
     // dueño: carta
+    case 'ver-dinero':
+      S.verDinero = !S.verDinero;
+      render();
+      if (el.dataset.cobro) await verCobro(Number(el.dataset.cobro));
+      $(el.dataset.cobro ? '.modal-caja .btn-ojo' : '#vista .btn-ojo')?.focus({ preventScroll: true });
+      break;
     case 'silencio': {
       const s = !enSilencio();
       guardado.set('silencio', s);

@@ -250,6 +250,11 @@ if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'llev
   db.exec('ALTER TABLE cuentas ADD COLUMN llevar INTEGER NOT NULL DEFAULT 0');
   db.exec('ALTER TABLE cuentas ADD COLUMN cliente TEXT'); // cifrado
 }
+// cuándo se le entregó al cliente. Puede ser antes o después de cobrar; los que ya estaban cobrados se dan por entregados
+if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'entregado_en')) {
+  db.exec('ALTER TABLE cuentas ADD COLUMN entregado_en INTEGER');
+  db.exec(`UPDATE cuentas SET entregado_en = pagada_en WHERE llevar = 1 AND estado = 'pagada'`);
+}
 db.exec('INSERT OR IGNORE INTO mesas (numero, activa) VALUES (0, 0)');
 // lo que se descontó de la cuenta por el abono de una reserva (el total sigue siendo la venta completa)
 if (!db.prepare('PRAGMA table_info(cuentas)').all().some((c) => c.name === 'abono')) {

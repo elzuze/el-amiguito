@@ -88,7 +88,13 @@ Necesita Node.js 22.13 o una versión más reciente (no hay que instalar nada m�
 2. Eligen los platos y lo anotan. Si lo anotó caja, queda listo para cobrar de inmediato; si lo anotó un mozo, toca **Pedir la cuenta** para mandarlo a caja.
 3. Se cobra igual que una mesa. Parte sin propina, pero se puede agregar. El nombre del cliente se guarda cifrado y no se envía a Mercado Pago.
 
+4. Al dárselo al cliente, el mozo o caja tocan **Entregado**. Se puede hacer antes o después de cobrar: uno pagado sigue a la vista como **Pagado, falta entregar**, y uno entregado sin pagar sigue en la cuenta por cobrar.
+
 En **Hoy** y en **Ingresos** se ve cuántos fueron para llevar. No cuentan como mesas usadas.
+
+## Ocultar el dinero
+
+Las ventas, propinas y montos de las mesas parten ocultos cada vez que se abre la app. El botón del **ojo**, junto al título, los muestra o los vuelve a ocultar en ese equipo. Lo que hay que cobrar y los precios de la carta se ven siempre.
 
 ## Lo que ve el dueño
 En **Hoy** y en **Ingresos** (por mes o por año): ventas, mesas más usadas, lo más pedido, cómo pagaron y las propinas de cada mozo. Se cuentan las mesas ya cobradas.

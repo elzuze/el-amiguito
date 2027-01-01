@@ -273,7 +273,14 @@ function estadoGeneral() {
     m.reserva = s ? { id: s.id, nombre: descifrar(s.nombre), personas: s.personas, abono: s.abono, nota: s.nota } : null;
     m.proxima = p ? { id: p.id, nombre: descifrar(p.nombre), personas: p.personas, en: p.en, nota: p.nota, conPedido: p.items !== '[]' } : null;
   }
-  return { categorias, platos, mesas, mozos: [...mozos].map(([id, nombre]) => ({ id, nombre })), alergenos: ALERGENOS, excepciones: EXCEPCIONES, ahora: Date.now() };
+  return { categorias, platos, mesas, mozos: [...mozos].map(([id, nombre]) => ({ id, nombre })), alergenos: ALERGENOS, excepciones: EXCEPCIONES, porEntregar: porEntregar(), ahora: Date.now() };
+}
+// para llevar ya pagados que el cliente todavía no recibe. Si nadie los marca, dejan de verse a las 12 horas
+function porEntregar() {
+  return db.prepare(`SELECT id, cliente, abierta_en FROM cuentas WHERE llevar = 1 AND estado = 'pagada' AND entregado_en IS NULL AND pagada_en > ? ORDER BY id`)
+    .all(Date.now() - 12 * 3600000).map((c) => ({ id: c.id, llevar: 1, cliente: descifrar(c.cliente) || null, abierta_en: c.abierta_en,
+      platos: db.prepare(`SELECT i.nombre, SUM(i.cantidad) AS cantidad FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id
+                          WHERE p.cuenta_id = ? AND p.estado <> 'cancelado' GROUP BY i.nombre ORDER BY MIN(i.id)`).all(c.id) }));
 }
 
 function detalleCuenta(cuenta) {
@@ -627,7 +634,7 @@ ruta('GET', '/api/cobros/detalle/(\\d+)', DUENO, (b, [id]) => {
   const t = db.prepare(`SELECT tipo, marca, ultimos, cuotas, manual, orden_id FROM pagos_tarjeta WHERE cuenta_id = ? AND estado = 'aprobado'`).get(c.id);
   return {
     abono: c.abono, reserva: descifrar(db.prepare('SELECT nombre FROM reservas WHERE cuenta_id = ?').get(c.id)?.nombre) || null,
-    id: c.id, mesa: c.mesa, llevar: c.llevar, cliente: descifrar(c.cliente) || null, abierta_en: c.abierta_en, pagada_en: c.pagada_en, total: c.total, propina: c.propina, metodo_pago: medioDe(c), recibido: c.recibido,
+    id: c.id, mesa: c.mesa, llevar: c.llevar, cliente: descifrar(c.cliente) || null, abierta_en: c.abierta_en, entregado_en: c.entregado_en, pagada_en: c.pagada_en, total: c.total, propina: c.propina, metodo_pago: medioDe(c), recibido: c.recibido,
     mozo: mozo ? descifrar(mozo.nombre) : null, cajero: descifrar(c.cajero) || null, tarjeta: t || null, quitados: quitados('q.cuenta_id = ?', c.id),
     pedidos: detalleCuenta(c).pedidos.map((p) => ({ creado_en: p.creado_en, nota: p.nota,
       items: p.items.map((i) => ({ nombre: i.nombre, precio: i.precio, cantidad: i.cantidad, excepciones: i.excepciones, nota: i.nota })) })),
@@ -691,12 +698,24 @@ ruta('POST', '/api/pedidos', ['mozo', 'caja'], (b, p, u) => {
     const vacia = !db.prepare(`SELECT 1 FROM pedidos WHERE cuenta_id = ? AND estado <> 'cancelado'`).get(cuenta.id);
     if (enCaja) db.prepare('UPDATE cuentas SET confirmada_en = ? WHERE id = ?').run(ahora, cuenta.id);
     else db.prepare('UPDATE cuentas SET confirmada_en = NULL, propina = 0, mozo_id = CASE WHEN ? THEN NULL ELSE mozo_id END, abierta_en = CASE WHEN ? THEN ? ELSE abierta_en END WHERE id = ?').run(vacia ? 1 : 0, vacia ? 1 : 0, ahora, cuenta.id);
+    if (paraLlevar) db.prepare('UPDATE cuentas SET entregado_en = NULL WHERE id = ?').run(cuenta.id); // lo nuevo falta entregarlo
     cuentaId = Number(cuenta.id);
     return guardarPedido({ cuenta: cuenta.id, mesa: mesa.id, mozo: enCaja ? { id: null, nombre: u.nombre } : u, nota: texto(b.nota, 200), ahora,
       items: items.map((it) => ({ plato_id: it.plato.id, nombre: it.plato.nombre, precio: it.plato.precio, cantidad: it.cantidad, excepciones: it.excepciones, nota: it.nota })) });
   });
   avisar('pedido_anotado', { id, mesa: mesa.numero });
   return { id, cuenta: cuentaId };
+});
+
+// el cliente recibió su pedido para llevar, esté pagado o no
+ruta('POST', '/api/cuentas/(\\d+)/entregar', ['mozo', 'caja'], (b, [id]) => {
+  const c = db.prepare(`SELECT c.id, c.entregado_en FROM cuentas c WHERE c.id = ? AND c.llevar = 1 AND ${CON_PEDIDOS}`).get(entero(id));
+  if (!c) throw new ErrorApi(404, 'Ese pedido para llevar ya no existe');
+  if (!c.entregado_en) {
+    db.prepare('UPDATE cuentas SET entregado_en = ? WHERE id = ?').run(Date.now(), c.id);
+    avisar('pedido_entregado', { id: c.id });
+  }
+  return { ok: true };
 });
 
 // ---------- cobrar ----------
